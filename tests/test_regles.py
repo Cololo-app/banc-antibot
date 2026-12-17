@@ -7,7 +7,7 @@ from datetime import timedelta
 from banc import regles
 from banc.base import maintenant
 from banc.ip import classer_as
-from tests.outils import (FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, UA_CHROME, UA_FIREFOX, avis,
+from tests.outils import (FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, IP_VPS, LEURRE, UA_CHROME, UA_FIREFOX, avis,
                           empreinte_windows, FICHE_GOOGLE, SIGNAUX_DNS, candidat, geo_paris, identite_chrome, identite_firefox, observations, signaux_webrtc)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
@@ -462,7 +462,7 @@ def reseau(webrtc=None, dns=None, **obs):
     return passage(signaux=signaux, reseau=observations(**obs))
 
 
-UDP_DU_HUB = ({"ip": IP_HUB, "port": 51234, "preuve": "identifiant du passage"},)
+UDP_DU_VPS = ({"ip": IP_VPS, "port": 51999, "preuve": "identifiant du passage"},)
 
 
 class A7WebRTCSansFuite(unittest.TestCase):
@@ -477,13 +477,18 @@ class A7WebRTCSansFuite(unittest.TestCase):
             self.assertEqual(critere(p, code)["statut"], regles.ECHEC, code)
         self.assertIn("OVH SAS", critere(p, "A7")["detail"])
 
-    def test_udp_du_hub_malgre_une_bonne_annonce(self):
-        # Le cas que les STUN publics ne voient pas : annonce réécrite, UDP parti du hub.
-        p = reseau(sources=UDP_DU_HUB)
+    def test_udp_d_une_autre_machine_malgre_une_bonne_annonce(self):
+        p = reseau(sources=UDP_DU_VPS)
         for code in ("A6", "A7", "A8"):
             self.assertEqual(critere(p, code)["statut"], regles.ECHEC, code)
         self.assertIn("notre serveur stun voit l'udp partir", critere(p, "A7")["detail"].lower())
-        self.assertIn("réécrite", critere(p, "A8")["detail"])
+
+    def test_paquet_de_la_machine_du_banc_ne_prouve_rien(self):
+        # Constaté avec Camoucat : lancé sur le hub, il joint notre STUN en direct, sans son proxy.
+        p = reseau(sources=({"ip": IP_HUB, "port": 51999, "preuve": "identifiant du passage", "machine_du_banc": True},))
+        for code in ("A6", "A7", "A8"):
+            self.assertEqual(critere(p, code)["statut"], regles.REUSSI, critere(p, code)["detail"])
+        self.assertIn("sans réécriture", critere(p, "A8")["detail"])
 
     def test_adresse_locale_exposee(self):
         v = critere(reseau(signaux_webrtc(candidat(), candidat("host", "192.168.122.1"))), "A7")
@@ -502,6 +507,11 @@ class A8CommeUnAbonne(unittest.TestCase):
         self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
         self.assertIn("voit bien l'UDP partir", v["detail"])
 
+    def test_adresse_reecrite_trahie_par_le_leurre(self):
+        v = critere(reseau(annoncees=[IP_FREE]), "A8")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn(f"lui a répondu {LEURRE}, il annonce {IP_FREE}", v["detail"])
+
     def test_muet(self):
         v = critere(reseau(signaux_webrtc(candidat("host", "x.local", "tcp", 9))), "A8")
         self.assertEqual(v["statut"], regles.ECHEC)
@@ -510,7 +520,7 @@ class A8CommeUnAbonne(unittest.TestCase):
         self.assertIn("aucun serveur STUN ne répond", v["detail"])
 
     def test_absent(self):
-        p = reseau({"absent": True, "candidats": []})
+        p = reseau({"absent": True})
         self.assertEqual(critere(p, "A7")["statut"], regles.REUSSI)
         self.assertEqual(critere(p, "A8")["statut"], regles.ECHEC)
 

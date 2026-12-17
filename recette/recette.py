@@ -170,8 +170,9 @@ def stun_local() -> None:
         moi = s.getsockname()
     masque = struct.pack("!I", 0x2112A442)
     ip = str(ipaddress.ip_address(bytes(a ^ b for a, b in zip(r[28:32], masque))))
-    ok = r[:2] == b"\x01\x01" and r[8:20] == transaction and ip == moi[0]
-    noter("notre serveur STUN", OK if ok else ECHEC, f"{adresse} répond : il me voit en {ip} (je suis {moi[0]})")
+    port_vu = (r[26] << 8 | r[27]) ^ 0x2112
+    ok = r[:2] == b"\x01\x01" and r[8:20] == transaction and ip == "203.0.113.77" and port_vu == moi[1]
+    noter("notre serveur STUN", OK if ok else ECHEC, f"{adresse} répond l'adresse leurre {ip} et mon vrai port {port_vu}")
 
 
 @controle("historique protégé")
@@ -274,7 +275,7 @@ def passage_mcp(etiquette: str) -> None:
     criteres = detail(p["id"])
     r = httpx.get(f"{PUBLIC}/passages/{p['id']}.json", auth=AUTH, timeout=20).json()
     sources = ((r.get("serveur") or {}).get("reseau_webrtc") or {}).get("sources") or []
-    udp = ", ".join(f"{s['ip']} ({s['preuve']})" for s in sources) or "rien"
+    udp = ", ".join(f"{s['ip']}{' en direct, même machine' if s.get('machine_du_banc') else ''}" for s in sources) or "rien"
     lu_txt = f" · UDP vu par notre STUN : {udp}" + (f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot")
     if p["ip"].startswith("51.68.") or not lu:
         noter("passage réel du MCP Camoucat", ECHEC, "INATTENDU (pas par le modem, ou verdict non lu) : "

@@ -201,20 +201,28 @@ export function afficherWebRTC(w, reseau) {
     remplir("wr-etat", "WebRTC absent de ce navigateur");
     return;
   }
-  remplir("wr-etat", w.erreur ? `échec : ${w.erreur}` : `recherche « ${w.etat} » en ${(w.duree_ms / 1000).toFixed(1).replace(".", ",")} s`);
-  const candidats = w.candidats || [];
-  const locaux = candidats.filter((c) => c.type === "host");
+  const publique = w.publics || {};
+  const secondes = (ms) => `${((ms || 0) / 1000).toFixed(1).replace(".", ",")} s`;
+  remplir("wr-etat", publique.erreur ? `échec : ${publique.erreur}` : `« ${publique.etat} » en ${secondes(publique.duree_ms)} ` +
+    "(STUN de Google et Cloudflare)");
+  const candidats = publique.candidats || [];
   const publics = candidats.filter((c) => c.type !== "host");
   remplir("wr-publics", publics.length ? publics.map((c) =>
     `${nommer(c.adresse)}:${c.port} en ${c.protocole.toUpperCase()}, +${c.delai_ms} ms`).join(" ; ")
-    : "aucune : aucun serveur STUN n'a donné d'adresse publique");
-  remplir("wr-locaux", locaux.length ? locaux.map((c) =>
-    `${/\.local$/.test(c.adresse || "") ? "masquée (.local)" : `EXPOSÉE : ${c.adresse}`} en ${c.protocole.toUpperCase()}`)
-    .filter((x, i, l) => l.indexOf(x) === i).join(" ; ") : "aucune");
+    : "aucune : aucun serveur STUN public n'a donné d'adresse");
+  const locaux = candidats.filter((c) => c.type === "host").map((c) =>
+    `${/\.local$/.test(c.adresse || "") ? "masquée (.local)" : `EXPOSÉE : ${c.adresse}`} en ${c.protocole.toUpperCase()}`);
+  remplir("wr-locaux", locaux.filter((x, i) => locaux.indexOf(x) === i).join(" ; ") || "aucune");
   const sources = r.sources || [];
   remplir("wr-stun", !r.stun_actif ? "non activé" : sources.length ? sources.map((s) =>
-    `UDP reçu de ${nommer(s.ip)}:${s.port} (preuve : ${s.preuve})`).join(" ; ") : "rien reçu de ce navigateur");
-  const erreurs = w.erreurs || [];
+    `UDP reçu de ${nommer(s.ip)}:${s.port} (preuve : ${s.preuve})` +
+    (s.machine_du_banc ? ", depuis la machine du banc : chemin direct, sans valeur de preuve" : "")).join(" ; ")
+    : "rien reçu de ce navigateur");
+  const annoncees = r.annoncees_pour_le_leurre || [];
+  remplir("wr-leurre", !annoncees.length ? "pas de réponse reçue de notre serveur" : annoncees.every((a) => a === r.leurre)
+    ? `fidèle : notre serveur a répondu l'adresse leurre ${r.leurre}, le navigateur l'annonce telle quelle`
+    : `RÉÉCRITE : notre serveur a répondu ${r.leurre}, le navigateur annonce ${annoncees.join(", ")}`);
+  const erreurs = [...(publique.erreurs || []), ...((w.notre || {}).erreurs || [])].filter((x) => x.code !== 486);
   remplir("wr-erreurs", erreurs.length ? erreurs.slice(0, 4).map((x) => `${x.serveur || "?"} : ${x.code} ${x.texte}`).join(" ; ") : "aucune");
 }
 

@@ -1,9 +1,11 @@
 /* Groupe « webrtc » : adresses que WebRTC découvre (critères A7, A8 et A6), comme l'outil
  * WebRTC Leak Test de Proxidize, avec en plus notre propre serveur STUN.
  *
- * Une connexion jetable interroge les STUN publics de Google et Cloudflare, puis le nôtre. Notre
- * serveur reçoit aussi une demande « turn: » signée de l'identifiant du passage : il note de
- * quelle adresse elle part, et refuse ensuite de relayer quoi que ce soit.
+ * Deux connexions jetables, en parallèle :
+ * - « publics » : STUN de Google et Cloudflare, qui donnent l'adresse publique réelle ;
+ * - « notre » : notre serveur. Il note de quelle adresse part l'UDP de ce passage (demande
+ *   « turn: » signée de l'identifiant, puis refusée) et répond une adresse leurre. Un navigateur
+ *   honnête annonce le leurre ; un navigateur qui réécrit ses adresses se trahit.
  */
 import { attendre, essayer, nomErreur } from "../outils.js";
 
@@ -25,14 +27,10 @@ function decrire(c, depuis) {
   };
 }
 
-export async function mesurerWebRTC(id, stun) {
-  const Connexion = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
-  if (!Connexion) return { absent: true, candidats: [] };
+async function chercher(Connexion, iceServers) {
   const debut = performance.now();
   const candidats = [];
   const erreurs = [];
-  const iceServers = [{ urls: STUN_PUBLICS }];
-  if (stun) iceServers.push({ urls: `stun:${stun}` }, { urls: `turn:${stun}?transport=udp`, username: id, credential: "banc" });
   let pc = null;
   try {
     pc = new Connexion({ iceServers });
@@ -72,4 +70,15 @@ export async function mesurerWebRTC(id, stun) {
   } finally {
     if (pc) essayer(() => pc.close());
   }
+}
+
+export async function mesurerWebRTC(id, stun) {
+  const Connexion = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
+  if (!Connexion) return { absent: true };
+  const [publics, notre] = await Promise.all([
+    chercher(Connexion, [{ urls: STUN_PUBLICS }]),
+    stun ? chercher(Connexion, [{ urls: `stun:${stun}` }, { urls: `turn:${stun}?transport=udp`, username: id, credential: "banc" }])
+      : Promise.resolve(null),
+  ]);
+  return { publics, notre };
 }

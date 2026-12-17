@@ -33,6 +33,12 @@ class Codage(unittest.TestCase):
         self.assertEqual((type_, transaction, attributs[stun.USERNAME]), (stun.ALLOCATE, TRANSACTION, b"abcde"))
 
 
+class AdressesLocales(unittest.TestCase):
+    def test_machine_du_banc(self):
+        self.assertTrue(stun.est_locale("127.0.0.1"))
+        self.assertFalse(stun.est_locale("203.0.113.77"))
+
+
 class Echanges(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.notes = []
@@ -68,7 +74,8 @@ class Echanges(unittest.IsolatedAsyncioTestCase):
         (r,), (ip, port) = await self.echanger(demande(stun.BINDING))
         type_, transaction, attributs = stun.lire_message(r)
         self.assertEqual((type_, transaction), (stun.BINDING_OK, TRANSACTION))
-        self.assertEqual(attributs[stun.XOR_MAPPED], stun.adresse_xor(ip, port, TRANSACTION))
+        # Réponse leurre : vrai port (pour rapprocher la demande du candidat), adresse réservée.
+        self.assertEqual(attributs[stun.XOR_MAPPED], stun.adresse_xor(stun.LEURRE, port, TRANSACTION))
         self.assertEqual(self.serveur.sources_recentes({port}, 0), [(ip, port)])
         self.assertLessEqual(len(r), 40)
 

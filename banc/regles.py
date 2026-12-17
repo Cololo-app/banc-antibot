@@ -136,7 +136,7 @@ def a6_adresses_surveillees(p: dict[str, Any], quand: datetime) -> tuple[str, st
             nom = _surveillee(str(adresse or ""))
             if nom:
                 vues.append(f"WebRTC annonce l'adresse de « {nom} » ({adresse})")
-    for s in _reseau_webrtc(p).get("sources") or []:
+    for s in _sources_utiles(p):
         nom = _surveillee(s.get("ip", ""))
         if nom and s["ip"] != p["ip"]:
             vues.append(f"l'UDP de WebRTC part de « {nom} » ({s['ip']}), vu par notre serveur STUN")
@@ -165,8 +165,21 @@ def _webrtc(p: dict[str, Any]) -> Optional[dict[str, Any]]:
     return w if isinstance(w, dict) else None
 
 
+def _recherche(p: dict[str, Any]) -> dict[str, Any]:
+    """Recherche auprès des STUN publics (les passages d'avant le 17/12 22 h n'en avaient qu'une)."""
+    w = _webrtc(p) or {}
+    publics = w.get("publics")
+    return publics if isinstance(publics, dict) else w
+
+
 def _candidats(p: dict[str, Any]) -> list[dict[str, Any]]:
-    return [c for c in (_webrtc(p) or {}).get("candidats") or [] if isinstance(c, dict)]
+    return [c for c in _recherche(p).get("candidats") or [] if isinstance(c, dict)]
+
+
+def _sources_utiles(p: dict[str, Any]) -> list[dict[str, Any]]:
+    """Sources UDP vues par notre STUN qui prouvent quelque chose : pas celles de la machine du banc,
+    qu'un navigateur lancé ici joint en direct, sans passer par son proxy."""
+    return [s for s in _reseau_webrtc(p).get("sources") or [] if not s.get("machine_du_banc") or s["ip"] == p["ip"]]
 
 
 def _reseau_webrtc(p: dict[str, Any]) -> dict[str, Any]:
@@ -228,15 +241,15 @@ def a7_webrtc_sans_fuite(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
         liee = str(c.get("adresse_liee") or "")
         if liee and _classer_webrtc(p, liee) in ("locale", "autre", "partagee"):
             fuites.append(f"adresse locale exposée par un candidat public : {liee}")
-    for s in _reseau_webrtc(p).get("sources") or []:
+    for s in _sources_utiles(p):
         if _classer_webrtc(p, s["ip"]) not in ("connexion", "double_pile"):
             fuites.append(f"notre serveur STUN voit l'UDP partir de {_nom_adresse(p, s['ip'])}, pas de l'IP de la connexion")
     if fuites:
         return ECHEC, _phrase(list(dict.fromkeys(fuites))[:3])
     masquees = sum(_classer_webrtc(p, str(c.get("adresse") or "")) == "masquee" for c in _candidats(p))
     reste = f" ; {masquees} adresse(s) locale(s) masquée(s) par un nom .local" if masquees else ""
-    if w.get("erreur"):
-        return NON_MESURE, f"Le test WebRTC a échoué ({w['erreur']})."
+    if _recherche(p).get("erreur"):
+        return NON_MESURE, f"Le test WebRTC a échoué ({_recherche(p)['erreur']})."
     return REUSSI, f"Aucune adresse étrangère à la connexion parmi {len(_candidats(p))} trouvée(s){reste}."
 
 
@@ -246,8 +259,14 @@ def a8_webrtc_comme_un_abonne(p: dict[str, Any], quand: datetime) -> tuple[str, 
         return _attente_js(p, quand, "le test WebRTC")
     if w.get("absent"):
         return ECHEC, "WebRTC est absent, alors que tous les navigateurs courants l'ont."
-    if w.get("erreur"):
-        return NON_MESURE, f"Le test WebRTC a échoué ({w['erreur']})."
+    if _recherche(p).get("erreur"):
+        return NON_MESURE, f"Le test WebRTC a échoué ({_recherche(p)['erreur']})."
+    r = _reseau_webrtc(p)
+    leurre, annoncees = r.get("leurre"), r.get("annoncees_pour_le_leurre") or []
+    reecrites = [a for a in annoncees if a != leurre]
+    if leurre and reecrites:
+        return ECHEC, (f"Le navigateur réécrit ses adresses WebRTC : notre serveur STUN lui a répondu {leurre}, "
+                       f"il annonce {reecrites[0]}.")
     publics = [c for c in _candidats(p) if c.get("type") in ("srflx", "prflx") and adresse_publique(c.get("adresse"))]
     if not publics:
         udp = any(c.get("protocole") == "udp" for c in _candidats(p))
@@ -257,18 +276,19 @@ def a8_webrtc_comme_un_abonne(p: dict[str, Any], quand: datetime) -> tuple[str, 
     bonnes = [c for c in publics if _classer_webrtc(p, c["adresse"]) in ("connexion", "double_pile")]
     if not bonnes:
         return ECHEC, f"L'adresse publique trouvée ({publics[0]['adresse']}) n'est pas celle de la connexion ({p['ip']})."
-    r = _reseau_webrtc(p)
-    sources = r.get("sources") or []
+    sources = _sources_utiles(p)
+    if sources and not any(_classer_webrtc(p, s["ip"]) in ("connexion", "double_pile") for s in sources):
+        return ECHEC, (f"Adresse annoncée {bonnes[0]['adresse']}, mais notre serveur STUN voit l'UDP partir de "
+                       f"{_nom_adresse(p, sources[0]['ip'])}.")
     meilleure = min(bonnes, key=lambda c: c.get("delai_ms") if isinstance(c.get("delai_ms"), int) else 10**9)
     temps = f" en {meilleure['delai_ms']} ms" if isinstance(meilleure.get("delai_ms"), int) else ""
-    if not sources:
+    if sources:
+        suite = " ; notre serveur STUN voit bien l'UDP partir de cette adresse"
+    elif r.get("sources"):
+        suite = " ; adresses annoncées sans réécriture (notre serveur, sur la même machine que ce navigateur, est joint en direct)"
+    else:
         suite = " ; notre serveur STUN n'a rien reçu" if r.get("stun_actif") else ""
-        return REUSSI, f"Adresse publique {meilleure['adresse']} trouvée{temps}, celle de la connexion{suite}."
-    if not any(_classer_webrtc(p, s["ip"]) in ("connexion", "double_pile") for s in sources):
-        return ECHEC, (f"Adresse annoncée {meilleure['adresse']}, mais notre serveur STUN voit l'UDP partir de "
-                       f"{_nom_adresse(p, sources[0]['ip'])} : l'adresse WebRTC est réécrite.")
-    return REUSSI, (f"Adresse publique {meilleure['adresse']} trouvée{temps} ; notre serveur STUN voit bien "
-                    "l'UDP partir de cette adresse.")
+    return REUSSI, f"Adresse publique {meilleure['adresse']} trouvée{temps}, celle de la connexion{suite}."
 
 
 def _resolveurs(p: dict[str, Any]) -> Optional[list[dict[str, Any]]]:

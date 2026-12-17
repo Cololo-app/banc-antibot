@@ -8,7 +8,7 @@ import unittest
 from starlette.testclient import TestClient
 
 from banc import app as module_app
-from tests.outils import FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, UA_FIREFOX, avis, SIGNAUX_DNS, candidat, empreinte_windows, geo_paris, identite_firefox, signaux_webrtc
+from tests.outils import FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, IP_VPS, UA_FIREFOX, avis, SIGNAUX_DNS, candidat, empreinte_windows, geo_paris, identite_firefox, signaux_webrtc
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -141,11 +141,13 @@ class PageEtMesures(unittest.TestCase):
 
     def test_source_udp_vue_par_notre_stun(self):
         _, ident = self.ouvrir()
-        module_app._noter_udp(ident, IP_HUB, 40000)          # ce que fait le serveur STUN
-        module_app._noter_udp("20260101-000000-abcdef", IP_HUB, 40000)      # passage inconnu : sans effet
+        module_app._noter_udp(ident, IP_VPS, 40000)          # ce que fait le serveur STUN
+        module_app._noter_udp("20260101-000000-abcdef", IP_VPS, 40000)      # passage inconnu : sans effet
         v = mesures(self.client, ident)
         self.assertEqual(v["echecs"], ["A6", "A7", "A8"])
-        self.assertEqual(v["fiche_ip"]["reseau_webrtc"]["sources"][0]["ip"], IP_HUB)
+        source = v["fiche_ip"]["reseau_webrtc"]["sources"][0]
+        self.assertEqual((source["ip"], source["machine_du_banc"]), (IP_VPS, False))
+        self.assertEqual(v["fiche_ip"]["reseau_webrtc"]["annoncees_pour_le_leurre"], ["203.0.113.77"])
         self.assertEqual(v["fiche_ip"]["resolveurs"][0]["ip"], "212.27.40.240")
 
     def test_envois_refuses(self):

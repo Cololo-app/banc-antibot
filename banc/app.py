@@ -242,20 +242,25 @@ def _fiche_courte(ip: str) -> dict[str, Any]:
 
 def observer_webrtc(p: dict[str, Any], donnees: dict[str, Any]) -> dict[str, Any]:
     """Sources UDP vues par notre STUN pour ce passage, et fiches des adresses publiques trouvées."""
-    candidats = [c for c in donnees.get("candidats") or [] if isinstance(c, dict)]
-    sources = list((p.get("serveur") or {}).get("udp") or [])
+    publics = [c for c in (donnees.get("publics") or donnees).get("candidats") or [] if isinstance(c, dict)]
+    chez_nous = [c for c in (donnees.get("notre") or {}).get("candidats") or [] if isinstance(c, dict)]
+    sources = [dict(s) for s in (p.get("serveur") or {}).get("udp") or []]
     if serveur_stun is not None:
-        ports = {c.get("port") for c in candidats if c.get("type") in ("srflx", "prflx") and isinstance(c.get("port"), int)}
+        ports = {c.get("port") for c in chez_nous if c.get("type") in ("srflx", "prflx") and isinstance(c.get("port"), int)}
         ouvert = datetime.fromisoformat(p["cree_le"]).timestamp()
         for ip, port in serveur_stun.sources_recentes(ports, ouvert):
             if not any(s["ip"] == ip and s["port"] == port for s in sources):
                 sources.append({"ip": ip, "port": port, "preuve": "port du candidat"})
-    adresses = [c.get("adresse") for c in candidats] + [c.get("adresse_liee") for c in candidats] + [s["ip"] for s in sources]
+    for s in sources:
+        s["machine_du_banc"] = stun.est_locale(s["ip"])
+    adresses = [c.get("adresse") for c in publics] + [c.get("adresse_liee") for c in publics] + [s["ip"] for s in sources]
     fiches = {}
     for adresse in dict.fromkeys(str(x) for x in adresses if x):
         if regles.adresse_publique(adresse) and len(fiches) < 20:
             fiches[adresse] = _fiche_courte(adresse)
-    return {"stun_actif": serveur_stun is not None, "sources": sources, "fiches": fiches}
+    annoncees = sorted({str(c.get("adresse")) for c in chez_nous if c.get("type") in ("srflx", "prflx") and c.get("adresse")})
+    return {"stun_actif": serveur_stun is not None, "sources": sources, "fiches": fiches,
+            "leurre": stun.LEURRE, "annoncees_pour_le_leurre": annoncees}
 
 
 def observer_dns(donnees: dict[str, Any]) -> list[dict[str, Any]]:

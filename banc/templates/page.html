@@ -83,11 +83,12 @@
       <tr><th>Adresses publiques trouvées</th><td id="wr-publics">pas encore de mesure</td></tr>
       <tr><th>Adresses du réseau local</th><td id="wr-locaux">pas encore de mesure</td></tr>
       <tr><th>Vu par notre serveur STUN</th><td id="wr-stun">pas encore de mesure</td></tr>
+      <tr><th>Adresses annoncées</th><td id="wr-leurre">pas encore de mesure</td></tr>
       <tr><th>Serveurs en erreur</th><td id="wr-erreurs">pas encore de mesure</td></tr>
       <tr><th>Résolveurs DNS</th><td id="dns-resolveurs">pas encore de mesure</td></tr>
       <tr><th>Requêtes DNS d'essai</th><td id="dns-requetes">pas encore de mesure</td></tr>
     </table>
-    <p class="note">Comme l'outil WebRTC Leak Test de Proxidize : la page demande son adresse aux serveurs STUN de Google et Cloudflare, puis au nôtre. Le nôtre compte le plus : il voit de quelle adresse part vraiment l'UDP, même si le navigateur réécrit celle qu'il annonce. Il ne relaie jamais rien. Les résolveurs DNS sont vus par ipleak.net, interrogé avec des noms tirés au hasard.</p>
+    <p class="note">Comme l'outil WebRTC Leak Test de Proxidize : la page demande son adresse publique aux serveurs STUN de Google et Cloudflare. Notre propre serveur STUN note en plus de quelle adresse part l'UDP, et répond une adresse leurre (203.0.113.77, réservée) : un navigateur qui réécrit les adresses qu'il annonce se trahit. Il ne relaie jamais rien. Les résolveurs DNS sont vus par ipleak.net, interrogé avec des noms tirés au hasard.</p>
   </section>
 
   <section class="bloc" id="connexion">

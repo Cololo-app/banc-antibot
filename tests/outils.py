@@ -16,6 +16,7 @@ os.environ["BANC_PAYS_ATTENDU"] = "FR"
 
 IP_FREE = "37.167.66.157"
 IP_HUB = "51.68.127.238"
+IP_VPS = "149.202.41.165"          # VPS des sites : jamais la machine du banc
 
 # Tests silencieux : les journaux de requêtes noient le résultat.
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -135,17 +136,24 @@ def candidat(type_="srflx", adresse=IP_FREE, protocole="udp", port=51234, delai=
 MASQUEE = candidat("host", "0d3b-a1.local", port=9)
 
 
-def signaux_webrtc(*candidats, **changes):
-    return {"etat": "complet", "duree_ms": 640, "candidats": list(candidats) or [candidat(), dict(MASQUEE)],
-            "erreurs": [], **changes}
+LEURRE = "203.0.113.77"
+
+
+def signaux_webrtc(*candidats, annonce=LEURRE, **changes):
+    """Recherche chez les STUN publics, et chez le nôtre (qui a répondu l'adresse leurre)."""
+    publics = {"etat": "complet", "duree_ms": 640, "candidats": list(candidats) or [candidat(), dict(MASQUEE)], "erreurs": []}
+    notre = {"etat": "complet", "duree_ms": 300, "candidats": [candidat(adresse=annonce, port=51999)], "erreurs": []}
+    return {"publics": {**publics, **changes}, "notre": notre}
 
 
 SIGNAUX_DNS = {"session": "abcdefgh", "reponses": 12, "perdues": 0, "duree_ms": 900, "resolveurs": {"212.27.40.240": 4}}
 
 
-def observations(sources=({"ip": IP_FREE, "port": 51234, "preuve": "identifiant du passage"},), fiches=None,
-                 resolveurs=None):
+def observations(sources=({"ip": IP_FREE, "port": 51999, "preuve": "identifiant du passage"},), fiches=None,
+                 resolveurs=None, annoncees=(LEURRE,)):
     free = {"as": 51207, "operateur": "Free Mobile SAS", "pays_code": "FR"}
-    return {"reseau_webrtc": {"stun_actif": True, "sources": list(sources), "fiches": fiches or {IP_FREE: free}},
+    return {"reseau_webrtc": {"stun_actif": True, "sources": [{"machine_du_banc": False, **s} for s in sources],
+                              "fiches": fiches or {IP_FREE: free}, "leurre": LEURRE,
+                              "annoncees_pour_le_leurre": list(annoncees)},
             "resolveurs": resolveurs if resolveurs is not None else
             [{"ip": "212.27.40.240", "as": 12322, "operateur": "Free SAS", "pays_code": "FR", "surveillee": None, "nombre": 4}]}

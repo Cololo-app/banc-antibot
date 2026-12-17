@@ -1,14 +1,15 @@
-"""Notre serveur STUN : d'où part vraiment l'UDP du navigateur ?
+"""Notre serveur STUN : d'où part l'UDP du navigateur, et répète-t-il fidèlement ce qu'on lui dit ?
 
-Pourquoi ne pas se contenter des STUN publics : un navigateur camouflé peut réécrire l'adresse
-WebRTC qu'il annonce (Camoucat y met l'IP du proxy). La page verrait alors une adresse correcte
-même si l'UDP partait du hub. Ici, c'est l'adresse source du paquet reçu qui fait foi.
+Deux questions auxquelles les STUN publics ne répondent pas :
+- d'où part vraiment l'UDP ? L'adresse source du paquet reçu fait foi ; elle est rattachée au
+  passage par une demande Allocate (URL « turn: » dans la page) dont le nom d'utilisateur est
+  l'identifiant du passage. On la refuse ensuite (486) : rien n'est jamais relayé ;
+- le navigateur réécrit-il les adresses WebRTC qu'il annonce (Camoucat sait y mettre l'IP du
+  proxy) ? On répond aux demandes Binding par une ADRESSE LEURRE, réservée à la documentation :
+  un navigateur honnête annonce ce leurre, un navigateur qui réécrit se trahit.
 
-Deux échanges (RFC 5389 et 5766) :
-- Binding : on répond l'adresse vue, comme tout serveur STUN ;
-- Allocate (URL « turn: » dans la page) : on demande une authentification (401), le navigateur
-  renvoie sa demande avec son nom d'utilisateur, qui est l'identifiant du passage. On note
-  l'adresse source pour ce passage, puis on refuse l'allocation (486) : rien n'est jamais relayé.
+Un paquet venu de la machine du banc elle-même ne prouve pas une fuite : un navigateur lancé ici
+joint cette adresse en direct, sans passer par son proxy (constaté avec Camoucat le 17/12/2026).
 
 Garde-fous : réponses d'environ 30 à 70 octets (pas d'amplification utile), au plus
 LIMITE_PAR_SECONDE réponses par adresse et par seconde, paquets invalides ignorés.
@@ -21,6 +22,7 @@ import ipaddress
 import logging
 import re
 import secrets
+import socket
 import struct
 import time
 from collections import OrderedDict, deque
@@ -33,7 +35,21 @@ BINDING, ALLOCATE = 0x0001, 0x0003
 BINDING_OK, ALLOCATE_ERREUR = 0x0101, 0x0113
 USERNAME, ERROR_CODE, REALM, NONCE, XOR_MAPPED = 0x0006, 0x0009, 0x0014, 0x0015, 0x0020
 LIMITE_PAR_SECONDE = 20
+LEURRE = "203.0.113.77"                          # TEST-NET-3 : jamais attribuée sur Internet
 ID_PASSAGE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
+
+
+def est_locale(ip: str, _cache: dict[str, bool] = {}) -> bool:
+    """Cette adresse est-elle celle de la machine du banc ? (on ne peut lier une socket qu'à ses adresses)"""
+    if ip not in _cache:
+        famille = socket.AF_INET6 if ":" in ip else socket.AF_INET
+        try:
+            with socket.socket(famille, socket.SOCK_DGRAM) as s:
+                s.bind((ip, 0))
+            _cache[ip] = True
+        except OSError:
+            _cache[ip] = False
+    return _cache[ip]
 
 
 def lire_message(d: bytes) -> Optional[tuple[int, bytes, dict[int, bytes]]]:
@@ -108,7 +124,7 @@ class ServeurSTUN(asyncio.DatagramProtocol):
         self.recues += 1
         if type_ == BINDING:
             self.recents.append((time.time(), ip, port))
-            sortie = reponse(BINDING_OK, transaction, attribut(XOR_MAPPED, adresse_xor(ip, port, transaction)))
+            sortie = reponse(BINDING_OK, transaction, attribut(XOR_MAPPED, adresse_xor(LEURRE, port, transaction)))
         elif type_ == ALLOCATE:
             nom = attributs.get(USERNAME)
             if nom is None:
