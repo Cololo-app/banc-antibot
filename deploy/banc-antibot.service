@@ -1,0 +1,36 @@
+[Unit]
+Description=Banc anti-bot (antibot.naturef.fr, par le tunnel Cloudflare)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/banc-antibot
+EnvironmentFile=/home/ubuntu/banc-antibot/.env
+ExecStart=/home/ubuntu/banc-antibot/.venv/bin/uvicorn banc.app:app --host 127.0.0.1 --port 8023 --workers 1 --no-proxy-headers --no-server-header --no-access-log --timeout-graceful-shutdown 5
+Restart=on-failure
+RestartSec=3
+
+# Durcissement : le service n'écrit que dans var/ (base des passages).
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/ubuntu/banc-antibot/var
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

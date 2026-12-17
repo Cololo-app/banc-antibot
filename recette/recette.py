@@ -1,0 +1,262 @@
+"""Recette du banc anti-bot, sur le vrai système : service, URL publique, vrais navigateurs.
+
+    ./.venv/bin/python recette/recette.py              # complète, environ 1 min 30
+    ./.venv/bin/python recette/recette.py --sans-mcp   # sans le passage du MCP Camoucat
+
+Chaque contrôle passe par le vrai service systemd, l'URL publique (Cloudflare) et de vrais
+clients : un client sans JavaScript, le Chrome du hub sans fenêtre, et le MCP Camoucat derrière
+un modem Free (connecteur « Navigateur + proxy », appelé sur 127.0.0.1:8110). Chaque lot ajoute
+ses contrôles. Résultat dans var/recette/derniere.json.
+
+Attendus du lot 1 :
+- client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript) et A6 (hub) ;
+- Chrome du hub : H1 et A5 réussis, A6 en échec (la connexion vient du hub) ;
+- MCP Camoucat : IP Free, H1, A5 et A6 réussis, la page lue par le bot dit « Passe pour un humain ».
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import httpx
+
+RACINE = Path(__file__).resolve().parent.parent
+PUBLIC = "https://antibot.naturef.fr"
+LOCAL = "http://127.0.0.1:8023"
+MCP = "http://127.0.0.1:8110/mcp"
+CHROME = "/usr/bin/google-chrome"
+OK, SURVEILLER, ECHEC = "OK", "À SURVEILLER", "ÉCHEC"
+
+
+def lire_env() -> dict[str, str]:
+    env = {}
+    chemin = RACINE / ".env"
+    if chemin.exists():
+        for ligne in chemin.read_text().splitlines():
+            if "=" in ligne and not ligne.lstrip().startswith("#"):
+                cle, _, valeur = ligne.partition("=")
+                env[cle.strip()] = valeur.strip()
+    return env
+
+
+ENV = lire_env()
+AUTH = ("bastien", ENV.get("BANC_MOT_DE_PASSE", ""))
+DELAI_JS = float(ENV.get("BANC_DELAI_JS", "30"))
+resultats: list[dict[str, str]] = []
+
+
+def noter(controle: str, statut: str, detail: str) -> None:
+    resultats.append({"controle": controle, "statut": statut, "detail": detail})
+    print(f"  {statut:<13} {controle} : {detail}", flush=True)
+
+
+def controle(nom: str):
+    """Décorateur : un contrôle qui lève une exception est noté en échec, la recette continue."""
+    def envelopper(f: Callable[..., Any]):
+        def lancer(*args, **kwargs):
+            try:
+                return f(*args, **kwargs)
+            except Exception as e:  # noqa: BLE001
+                noter(nom, ECHEC, f"{type(e).__name__}: {str(e)[:200]}")
+                return None
+        return lancer
+    return envelopper
+
+
+def passages(etiquette: str) -> list[dict[str, Any]]:
+    r = httpx.get(f"{PUBLIC}/passages.json", params={"etiquette": etiquette}, auth=AUTH, timeout=20)
+    r.raise_for_status()
+    return r.json()
+
+
+def attendre_passage(etiquette: str, delai: float = 20) -> dict[str, Any]:
+    fin = time.monotonic() + delai
+    while True:
+        liste = passages(etiquette)
+        if liste and liste[0]["statut"] != "en_cours":
+            return liste[0]
+        if time.monotonic() > fin:
+            raise RuntimeError(f"aucun passage « {etiquette} » terminé (vus : {liste[:1]})")
+        time.sleep(2)
+
+
+def resume(p: dict[str, Any]) -> str:
+    return f"{p['id']} · {p['ip']} · {p['navigateur']} · {p['statut']} ({p['resume_niveaux']}) · échecs {p['echecs'] or 'aucun'}"
+
+
+# ------------------------------------------------------------------------------------------
+# Contrôles
+# ------------------------------------------------------------------------------------------
+@controle("tests hors ligne")
+def tests_hors_ligne() -> None:
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
+                       cwd=RACINE, capture_output=True, text=True, timeout=120)
+    derniere = (r.stderr.strip().splitlines() or ["?"])[-1]
+    compte = next((l for l in r.stderr.splitlines() if l.startswith("Ran ")), "")
+    noter("tests hors ligne", OK if r.returncode == 0 else ECHEC, f"{compte} : {derniere}")
+
+
+@controle("service systemd")
+def service() -> None:
+    etat = subprocess.run(["systemctl", "is-active", "banc-antibot"], capture_output=True, text=True).stdout.strip()
+    noter("service systemd", OK if etat == "active" else ECHEC, f"banc-antibot.service : {etat}")
+
+
+@controle("santé locale et publique")
+def sante() -> None:
+    local = httpx.get(f"{LOCAL}/sante", timeout=10).json()
+    public = httpx.get(f"{PUBLIC}/sante", timeout=20)
+    ok = local.get("ok") and public.status_code == 200 and public.json().get("ok")
+    noter("santé locale et publique", OK if ok else ECHEC,
+          f"local {local} ; public HTTP {public.status_code}, règles v{public.json().get('version_regles')}")
+
+
+@controle("historique protégé")
+def historique() -> None:
+    sans = httpx.get(f"{PUBLIC}/passages/", timeout=20).status_code
+    avec = httpx.get(f"{PUBLIC}/passages/", auth=AUTH, timeout=20).status_code
+    noter("historique protégé", OK if (sans, avec) == (401, 200) else ECHEC,
+          f"sans mot de passe → {sans}, avec → {avec}")
+
+
+def ouvrir_sans_js(etiquette: str) -> float:
+    r = httpx.get(f"{PUBLIC}/?etiquette={etiquette}", timeout=20)
+    r.raise_for_status()
+    return time.monotonic()
+
+
+@controle("client sans JavaScript (hub)")
+def verifier_sans_js(etiquette: str, ouvert_a: float) -> None:
+    reste = DELAI_JS + 2 - (time.monotonic() - ouvert_a)
+    if reste > 0:
+        time.sleep(reste)
+    p = attendre_passage(etiquette)
+    attendu = p["statut"] == "robot" and {"H1", "A6"} <= set(p["echecs"])
+    noter("client sans JavaScript (hub)", OK if attendu else ECHEC,
+          ("repéré comme attendu : " if attendu else "INATTENDU : ") + resume(p))
+
+
+@controle("Chrome du hub sans fenêtre")
+def chrome_du_hub(etiquette: str) -> None:
+    from playwright.async_api import async_playwright
+
+    async def lancer() -> str:
+        async with async_playwright() as pw:
+            nav = await pw.chromium.launch(executable_path=CHROME, headless=True)
+            try:
+                page = await nav.new_page()
+                await page.goto(f"{PUBLIC}/?etiquette={etiquette}", timeout=30_000)
+                final = await page.wait_for_selector("#verdict-final", timeout=20_000)
+                return await final.inner_text()
+            finally:
+                await nav.close()
+
+    texte = asyncio.run(lancer())
+    p = attendre_passage(etiquette)
+    attendu = "H1" not in p["echecs"] and "A5" not in p["echecs"] and "A6" in p["echecs"]
+    noter("Chrome du hub sans fenêtre", OK if attendu else ECHEC,
+          ("attendu (A6 : il sort par le hub) : " if attendu else "INATTENDU : ") + resume(p)
+          + f" · page : « {texte[:90]} »")
+
+
+class ClientMCP:
+    """Client MCP minimal (HTTP « streamable »), comme celui de la recette du MCP."""
+
+    def __init__(self, url: str, timeout: float = 120.0) -> None:
+        self.url, self.http, self.n = url, httpx.Client(timeout=timeout), 0
+        self.entetes = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        r = self._post({"method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                                                           "clientInfo": {"name": "recette-banc", "version": "1"}}})
+        if r.headers.get("mcp-session-id"):
+            self.entetes["Mcp-Session-Id"] = r.headers["mcp-session-id"]
+        self.http.post(self.url, headers=self.entetes, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def _post(self, corps: dict) -> httpx.Response:
+        self.n += 1
+        return self.http.post(self.url, headers=self.entetes, json={"jsonrpc": "2.0", "id": self.n, **corps})
+
+    def appeler(self, outil: str, arguments: dict) -> Any:
+        r = self._post({"method": "tools/call", "params": {"name": outil, "arguments": arguments}})
+        r.raise_for_status()
+        message = None
+        if "text/event-stream" in r.headers.get("content-type", ""):
+            for ligne in r.text.splitlines():
+                if ligne.startswith("data:"):
+                    m = json.loads(ligne[5:].strip())
+                    if "result" in m or "error" in m:
+                        message = m
+        else:
+            message = r.json()
+        if not message or "error" in message:
+            raise RuntimeError(f"{outil} : {message and message.get('error')}")
+        for bloc in message["result"].get("content", []):
+            if bloc.get("type") == "text":
+                try:
+                    return json.loads(bloc["text"])
+                except ValueError:
+                    return bloc["text"]
+        return message["result"].get("structuredContent")
+
+
+@controle("passage réel du MCP Camoucat")
+def passage_mcp(etiquette: str) -> None:
+    client = ClientMCP(MCP)
+    reponse = client.appeler("scrape", {"urls": [f"{PUBLIC}/?etiquette={etiquette}"], "do_warmup": False,
+                                        "extract": "text", "wait_selector": "#verdict-final"})
+    texte = json.dumps(reponse, ensure_ascii=False)
+    lu = next((morceau.split("\\n")[0] for morceau in texte.split("Verdict final : ")[1:]), None)
+    p = attendre_passage(etiquette)
+    attendu = p["statut"] == "humain" and not p["ip"].startswith("51.68.")
+    noter("passage réel du MCP Camoucat", OK if attendu else ECHEC,
+          ("passe pour un humain : " if attendu else "INATTENDU : ") + resume(p)
+          + (f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot"))
+
+
+# ------------------------------------------------------------------------------------------
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--sans-mcp", action="store_true", help="sans le passage du MCP Camoucat")
+    args = parser.parse_args()
+    if not AUTH[1]:
+        print("BANC_MOT_DE_PASSE absent de .env : lancer deploy/installer.sh d'abord.", file=sys.stderr)
+        return 2
+    debut = time.monotonic()
+    marque = datetime.now().strftime("%H%M%S")
+    print(f"Recette du banc anti-bot ({PUBLIC}), {datetime.now():%d/%m/%Y %H:%M:%S}")
+    tests_hors_ligne()
+    service()
+    sante()
+    historique()
+    sans_js = f"recette-sans-js-{marque}"
+    ouvert_a: Optional[float] = None
+    try:
+        ouvert_a = ouvrir_sans_js(sans_js)
+    except Exception as e:  # noqa: BLE001
+        noter("client sans JavaScript (hub)", ECHEC, f"ouverture impossible : {e}")
+    chrome_du_hub(f"recette-chrome-{marque}")
+    if not args.sans_mcp:
+        passage_mcp(f"recette-mcp-{marque}")
+    if ouvert_a is not None:
+        verifier_sans_js(sans_js, ouvert_a)
+
+    compte = {s: sum(r["statut"] == s for r in resultats) for s in (OK, SURVEILLER, ECHEC)}
+    duree = round(time.monotonic() - debut)
+    print(f"Bilan : {compte[OK]} OK, {compte[SURVEILLER]} à surveiller, {compte[ECHEC]} en échec ({duree} s).")
+    sortie = RACINE / "var" / "recette"
+    sortie.mkdir(parents=True, exist_ok=True)
+    (sortie / "derniere.json").write_text(json.dumps(
+        {"date": datetime.now().astimezone().isoformat(timespec="seconds"), "url": PUBLIC, "duree_s": duree,
+         "compte": compte, "controles": resultats}, ensure_ascii=False, indent=1))
+    return 0 if compte[ECHEC] == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
