@@ -1,7 +1,7 @@
 # Banc anti-bot : plan en lots (validé par Bastien le 17/12/2026)
 
-> **Avancement** : lots 1, 2 et 3 en ligne le 17/12 (A1 à A6, H1 à H4). Recette : santé du banc
-> au vert ; le MCP Camoucat est repéré par H4 (voir « Constats »).
+> **Avancement** : lots 1 à 4 en ligne le 17/12 (A1 à A6, H1 à H6). Recette : santé du banc au
+> vert ; le MCP Camoucat n'est plus repéré que par H4, la géolocalisation (voir « Constats »).
 
 ## Constats (mesurés sur le vrai système)
 
@@ -10,7 +10,9 @@
 | 17/12 | MCP Camoucat (modem Free 1) | Anonymat 6/6 : IP Free Mobile « Wireless », ni proxy ni VPN, Saint-Raphaël, Europe/Paris, horloge à 0,1 s, langues fr-FR et fr cohérentes. |
 | 17/12 | MCP Camoucat | H2 et H3 réussis : Firefox 159 cohérent (moteur réel Gecko, oscpu, pas de Client Hints), aucun mensonge, iframe et Worker identiques à la page. |
 | 17/12 | MCP Camoucat | **H4 en échec : géolocalisation déjà autorisée** sur un site qui ne l'a jamais demandée. Cause : Camoucat règle `permissions.default.geo = 1` quand il simule la position (`camoucore/camoucat/utils.py`, vers la ligne 1990). Correction possible côté MCP : `permissions.default.geo = 0` dans ses préférences Firefox (Camoucat garde le réglage de l'appelant). |
-| 17/12 | Chrome du hub sans fenêtre | Repéré : « HeadlessChrome » dans le User-Agent (H2), Accept-Language `fr-FR,fr` mais `navigator.languages` = `fr-FR` (A4), fenêtre extérieure = page (pas d'onglets ni de barre d'adresse : indice pour le lot 6). Aucun mensonge (H3). |
+| 17/12 | MCP Camoucat | **H5 et H6 réussis** : canvas, WebGL, WebGL 2 et audio sans aucun bruit (valeur audio 35,7499720938…, celle d'un Firefox) ; 25 polices Windows sur 25 et aucune de Linux ; carte Intel HD Graphics en Direct3D11, identique dans un Worker ; 4 voix Microsoft. À surveiller, sans échec : une voix tchèque (« Microsoft Jakub ») parmi les voix françaises, peu courante sur un Windows français. |
+| 17/12 | Chrome du hub, bruit injecté | Contrôle du banc : un bruit stable sur le canvas et l'audio (façon Brave) est vu « brouillé » par H5, les fonctions réécrites par H3, une fausse carte NVIDIA par H6 (impossible sous Linux, contredite par le vendeur, absente du Worker). |
+| 17/12 | Chrome du hub sans fenêtre | Repéré : « HeadlessChrome » dans le User-Agent (H2), Accept-Language `fr-FR,fr` mais `navigator.languages` = `fr-FR` (A4), fenêtre extérieure = page (pas d'onglets ni de barre d'adresse : indice pour le lot 6), carte graphique logicielle SwiftShader (H6). Aucun mensonge (H3), aucun bruit (H5). |
 
 Une page de test qui dit si un navigateur passe pour un humain derrière nos
 proxys mobiles, sur deux axes :
