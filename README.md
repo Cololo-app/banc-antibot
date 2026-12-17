@@ -1,0 +1,69 @@
+# Banc anti-bot
+
+Une page de test qui dit si un navigateur passe pour un humain derrière nos proxys
+mobiles : **anonymat** (rien ne trahit le proxy, le hub ni le VPS des sites) et
+**humanisation** (un vrai navigateur, cohérent, utilisé comme par quelqu'un).
+
+- Page de test : `https://antibot.naturef.fr/` (publique, `noindex`)
+- Historique : `https://antibot.naturef.fr/passages/` (utilisateur `bastien`, mot de passe
+  dans `.env`, ligne `BANC_MOT_DE_PASSE`)
+- Plan et choix validés : [PLAN.md](PLAN.md)
+
+## Envoyer un bot sur la page
+
+Avec le connecteur « Navigateur + proxy » (MCP Camoucat) :
+
+- outil `screenshot`, `url` = `https://antibot.naturef.fr/?etiquette=essai1`,
+  `wait_selector` = `#verdict-final` ;
+- ou outil `scrape` avec les mêmes `url` et `wait_selector` : le texte rendu contient la
+  boîte de synthèse et la ligne « Verdict final : … ».
+
+L'étiquette (lettres, chiffres, `.`, `-`, `_`, 40 caractères au plus) sert à retrouver le
+passage dans l'historique et dans `/passages.json?etiquette=essai1`.
+
+## La boîte de synthèse
+
+En haut de la page : une coche verte par critère réussi, une croix rouge par critère en échec,
+un tiret gris quand la mesure n'a pas pu se faire (ni pour ni contre). Résultat en une ligne,
+« Passe pour un humain » ou « Repérable comme robot : N critères en échec », et deux niveaux,
+anonymat et humanisation. Quand tout est mesuré, la page ajoute la ligne `#verdict-final`
+(attributs `data-statut` = `humain` ou `robot`, et `data-echecs`).
+
+Critères en place (lot 1) :
+
+| Code | Critère | Comment |
+|---|---|---|
+| A5 | Aucun en-tête de proxy | Via, Forwarded, X-Real-IP… ; X-Forwarded-For autre que celui que pose Cloudflare |
+| A6 | Aucune adresse du hub ni du VPS des sites | IP de la connexion et valeurs des en-têtes, comparées à `BANC_ADRESSES_SURVEILLEES` |
+| H1 | JavaScript, cookies et stockage acceptés | cookie du serveur revenu, cookie JavaScript, localStorage, sessionStorage, IndexedDB ; sans JavaScript au bout de 30 s : échec |
+
+Les règles sont dans `banc/regles.py`, côté serveur : la page envoie des mesures brutes. Les
+verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
+
+## Fonctionnement
+
+- `banc/app.py` : Starlette sur `127.0.0.1:8023`, publié par le tunnel Cloudflare.
+  L'IP du visiteur est lue dans `CF-Connecting-IP` (seul cloudflared parle au service).
+- `banc/base.py` : SQLite `var/banc.sqlite`, un passage par visite, gardé `BANC_JOURS` jours.
+- `banc/static/banc.js` : mesures du navigateur, envoi par groupe à
+  `/api/passages/{id}/signaux`, affichage des verdicts.
+- Les valeurs des en-têtes `Authorization` et `Cookie` sont masquées avant d'être gardées.
+- Limites : 20 passages et 240 envois par minute et par IP.
+
+## Installation, publication, recette
+
+```bash
+bash /home/ubuntu/banc-antibot/deploy/installer.sh          # service systemd banc-antibot
+bash /home/ubuntu/banc-antibot/deploy/publier-cloudflare.sh # DNS + règle du tunnel (Bastien)
+/home/ubuntu/banc-antibot/.venv/bin/python /home/ubuntu/banc-antibot/recette/recette.py
+```
+
+La recette passe par le vrai service, l'URL publique et de vrais clients : un client sans
+JavaScript, le Chrome du hub sans fenêtre (Playwright) et le MCP Camoucat derrière un modem
+Free. Résultat dans `var/recette/derniere.json`. Tests hors ligne seuls :
+`./.venv/bin/python -m unittest discover -s tests -t .`
+
+```bash
+sudo systemctl restart banc-antibot
+journalctl -u banc-antibot -f
+```

@@ -1,0 +1,52 @@
+"""Réglages du banc, lus dans l'environnement (fichier .env chargé par systemd ou par lancer.sh).
+
+Préfixe BANC_. Aucun secret ici : le mot de passe de l'historique vient de .env, hors git.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parent.parent
+
+
+def _env(nom: str, defaut: str = "") -> str:
+    return os.environ.get(f"BANC_{nom}", defaut).strip()
+
+
+def _chemin(valeur: str) -> Path:
+    p = Path(valeur)
+    return p if p.is_absolute() else RACINE / p
+
+
+HOTE = _env("HOTE", "127.0.0.1")
+PORT = int(_env("PORT", "8023"))
+BASE = _chemin(_env("BASE", "var/banc.sqlite"))
+JOURS = int(_env("JOURS", "30"))
+MOT_DE_PASSE = _env("MOT_DE_PASSE")
+UTILISATEUR = _env("UTILISATEUR", "bastien")
+DELAI_JS = float(_env("DELAI_JS", "30"))
+
+# Un passage ne reçoit plus de mesures au-delà de ce délai après son ouverture (s).
+DUREE_MAX_PASSAGE = 3600
+
+# Limites contre les abus de la page publique (par IP et par minute).
+LIMITE_PASSAGES_MINUTE = int(_env("LIMITE_PASSAGES_MINUTE", "20"))
+LIMITE_ENVOIS_MINUTE = int(_env("LIMITE_ENVOIS_MINUTE", "240"))
+TAILLE_MAX_ENVOI = 256 * 1024
+
+
+def _surveillees(valeur: str) -> list[tuple[str, ipaddress._BaseNetwork]]:
+    """« hub=51.68.127.238,wireguard=10.66.0.0/24 » -> [(nom, réseau), …]."""
+    sortie = []
+    for morceau in filter(None, (m.strip() for m in valeur.split(","))):
+        nom, _, adresse = morceau.partition("=")
+        if not adresse:          # adresse seule, sans nom
+            adresse = nom
+        sortie.append((nom.strip(), ipaddress.ip_network(adresse.strip(), strict=False)))
+    return sortie
+
+
+ADRESSES_SURVEILLEES = _surveillees(_env("ADRESSES_SURVEILLEES", ""))

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Banc anti-bot · anonymat et humanisation</title>
+<link rel="icon" href="/static/favicon.svg?v={{ v_statique }}" type="image/svg+xml">
+<link rel="stylesheet" href="/static/banc.css?v={{ v_statique }}">
+<script src="/static/banc.js?v={{ v_statique }}" defer></script>
+</head>
+<body data-passage="{{ p.id }}">
+<header class="entete">
+  <h1>Banc anti-bot</h1>
+  <p class="sous-titre">Ce navigateur passe-t-il pour un humain ? Anonymat du réseau et humanisation du navigateur.</p>
+</header>
+<main>
+  {% include "_synthese.html" %}
+
+  <noscript><p class="alerte">JavaScript est désactivé : les contrôles du navigateur ne peuvent pas tourner, et le critère H1 sera en échec.</p></noscript>
+
+  <section class="bloc" id="connexion">
+    <h2>Connexion vue par le serveur</h2>
+    <table class="fiche">
+      <tr><th>Adresse IP</th><td><code>{{ p.ip }}</code></td></tr>
+      <tr><th>User-Agent (en-tête)</th><td><code>{{ p.user_agent or "(absent)" }}</code></td></tr>
+    </table>
+    <h3>En-têtes reçus, dans l'ordre</h3>
+    <p class="note">Le site est servi par Cloudflare : les en-têtes grisés sont ajoutés par Cloudflare, pas par le navigateur. Les valeurs des cookies et des mots de passe sont masquées.</p>
+    <table class="en-tetes">
+      {% for nom, valeur in p.en_tetes %}
+      <tr class="{{ 'cloudflare' if nom.lower() in AJOUTES_PAR_CLOUDFLARE or nom.lower() == 'x-forwarded-for' else '' }}"><th>{{ nom }}</th><td>{{ valeur }}</td></tr>
+      {% endfor %}
+    </table>
+  </section>
+
+  <section class="bloc" id="navigateur">
+    <h2>Mesures du navigateur</h2>
+    <table class="fiche" id="mesures-socle">
+      <tr><th>JavaScript</th><td>pas encore de mesure</td></tr>
+    </table>
+  </section>
+</main>
+<footer>
+  Page de test interne. Les mesures de votre navigateur sont enregistrées {{ JOURS }} jours, puis effacées.
+</footer>
+</body>
+</html>

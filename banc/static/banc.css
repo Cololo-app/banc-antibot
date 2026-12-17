@@ -1,0 +1,114 @@
+/* Banc anti-bot : une feuille, sans dépendance. Icônes en SVG intégré (pas de police d'icônes). */
+:root {
+  --texte: #1f2328;
+  --discret: #59636e;
+  --fond: #f6f8fa;
+  --carte: #ffffff;
+  --bord: #d1d9e0;
+  --vert: #1a7f37;
+  --vert-fond: #dafbe1;
+  --rouge: #cf222e;
+  --rouge-fond: #ffebe9;
+  --gris: #6e7781;
+  --gris-fond: #eef1f4;
+  --ambre: #9a6700;
+  --ambre-fond: #fff8c5;
+  --ok: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='10' fill='%231a7f37'/%3E%3Cpath d='M5.5 10.4l3 3 6-6.8' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --ko: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='10' fill='%23cf222e'/%3E%3Cpath d='M6.6 6.6l6.8 6.8M13.4 6.6l-6.8 6.8' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E");
+  --nm: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='10' fill='%238c959f'/%3E%3Cpath d='M6 10h8' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E");
+  --att: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='10' fill='%23bf8700'/%3E%3Ccircle cx='5.8' cy='10' r='1.5' fill='white'/%3E%3Ccircle cx='10' cy='10' r='1.5' fill='white'/%3E%3Ccircle cx='14.2' cy='10' r='1.5' fill='white'/%3E%3C/svg%3E");
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--fond);
+  color: var(--texte);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+header.entete, main, footer { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+header.entete { padding-top: 28px; }
+h1 { font-size: 28px; margin: 0 0 4px; }
+.sous-titre { margin: 0 0 20px; color: var(--discret); }
+.fil { margin: 0 0 6px; font-size: 14px; }
+a { color: #0969da; }
+code { font: 14px/1.4 ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; }
+
+/* --- Boîte de synthèse ------------------------------------------------------------------ */
+.synthese {
+  background: var(--carte);
+  border: 1px solid var(--bord);
+  border-top: 6px solid var(--ambre);
+  border-radius: 12px;
+  padding: 20px 24px;
+  margin-bottom: 24px;
+}
+.synthese.humain { border-top-color: var(--vert); }
+.synthese.robot { border-top-color: var(--rouge); }
+.resultat { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.pastille { flex: 0 0 48px; height: 48px; background: var(--att) center / contain no-repeat; }
+.humain .pastille { background-image: var(--ok); }
+.robot .pastille { background-image: var(--ko); }
+.libelle { margin: 0; font-size: 26px; font-weight: 700; }
+.humain .libelle { color: var(--vert); }
+.robot .libelle { color: var(--rouge); }
+.en_cours .libelle { color: var(--ambre); }
+.niveaux { margin: 2px 0 0; color: var(--discret); }
+
+.axes { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+@media (max-width: 760px) { .axes { grid-template-columns: 1fr; } }
+.axe h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--discret); margin: 0 0 8px; }
+.axe ul { list-style: none; margin: 0; padding: 0; }
+.critere {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin-bottom: 6px;
+  background: var(--gris-fond);
+}
+.critere.reussi { background: var(--vert-fond); }
+.critere.echec { background: var(--rouge-fond); }
+.critere.en_attente { background: var(--ambre-fond); }
+.critere .icone { width: 22px; height: 22px; margin-top: 1px; background: var(--nm) center / contain no-repeat; }
+.critere.reussi .icone { background-image: var(--ok); }
+.critere.echec .icone { background-image: var(--ko); }
+.critere.en_attente .icone { background-image: var(--att); }
+.critere .titre { display: block; font-weight: 600; }
+.critere .code { color: var(--discret); font-weight: 700; margin-right: 2px; }
+.critere .detail { display: block; font-size: 14px; color: var(--discret); }
+.critere .etat { font-size: 12px; font-weight: 700; letter-spacing: .05em; padding: 2px 8px; border-radius: 99px; color: #fff; background: var(--gris); white-space: nowrap; }
+.critere.reussi .etat { background: var(--vert); }
+.critere.echec .etat { background: var(--rouge); }
+.critere.en_attente .etat { background: var(--ambre); }
+
+.meta { margin: 14px 0 0; font-size: 14px; color: var(--discret); }
+.final { margin: 8px 0 0; font-weight: 600; }
+
+/* --- Blocs de détail --------------------------------------------------------------------- */
+.bloc { background: var(--carte); border: 1px solid var(--bord); border-radius: 12px; padding: 16px 24px; margin-bottom: 20px; }
+.bloc h2 { font-size: 20px; margin: 0 0 12px; }
+.bloc h3 { font-size: 16px; margin: 18px 0 6px; }
+.note { font-size: 14px; color: var(--discret); margin: 0 0 8px; }
+table { border-collapse: collapse; width: 100%; }
+.fiche th, .en-tetes th { text-align: left; vertical-align: top; width: 32%; padding: 5px 12px 5px 0; font-weight: 600; }
+.fiche td, .en-tetes td { padding: 5px 0; word-break: break-all; }
+.fiche tr + tr, .en-tetes tr + tr { border-top: 1px solid var(--gris-fond); }
+.en-tetes th { font: 600 14px/1.4 ui-monospace, Consolas, "DejaVu Sans Mono", monospace; }
+.en-tetes td { font: 14px/1.4 ui-monospace, Consolas, "DejaVu Sans Mono", monospace; }
+.en-tetes tr.cloudflare { color: #8c959f; }
+.alerte { background: var(--rouge-fond); border: 1px solid var(--rouge); border-radius: 8px; padding: 10px 14px; }
+pre.json { background: var(--gris-fond); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 13px; }
+
+/* --- Historique ---------------------------------------------------------------------------- */
+.passages { background: var(--carte); border: 1px solid var(--bord); border-radius: 12px; overflow: hidden; font-size: 15px; }
+.passages th { text-align: left; background: var(--gris-fond); padding: 8px 10px; }
+.passages td { padding: 7px 10px; border-top: 1px solid var(--gris-fond); vertical-align: top; }
+.passages .niveaux { font-size: 13px; }
+.badge { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; color: #fff; background: var(--ambre); }
+.badge.humain { background: var(--vert); }
+.badge.robot { background: var(--rouge); }
+
+footer { padding-top: 8px; padding-bottom: 28px; font-size: 13px; color: var(--discret); }

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Passages · Banc anti-bot</title>
+<link rel="icon" href="/static/favicon.svg?v={{ v_statique }}" type="image/svg+xml">
+<link rel="stylesheet" href="/static/banc.css?v={{ v_statique }}">
+</head>
+<body class="historique">
+<header class="entete">
+  <h1>Passages</h1>
+  <p class="sous-titre">Les {{ lignes | length }} derniers passages sur {{ total }} gardés. Les verdicts sont recalculés avec les règles du jour.</p>
+</header>
+<main>
+  <table class="passages">
+    <thead>
+      <tr><th>Date</th><th>Étiquette</th><th>IP</th><th>Navigateur</th><th>Résultat</th><th>En échec</th></tr>
+    </thead>
+    <tbody>
+      {% for l in lignes %}
+      <tr class="{{ l.v.statut }}">
+        <td><a href="/passages/{{ l.p.id }}">{{ l.p.cree_le | heure_paris }}</a></td>
+        <td>{{ l.p.etiquette or "" }}</td>
+        <td><code>{{ l.p.ip }}</code></td>
+        <td>{{ l.p.user_agent | court_ua }}</td>
+        <td><span class="badge {{ l.v.statut }}">{{ {"humain": "humain", "robot": "robot", "en_cours": "en cours"}[l.v.statut] }}</span> <span class="niveaux">{{ l.v.resume_niveaux }}</span></td>
+        <td>{{ l.v.echecs | join(", ") }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6">Aucun passage pour l'instant.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</main>
+</body>
+</html>

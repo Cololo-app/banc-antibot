@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Passage {{ p.id }} · Banc anti-bot</title>
+<link rel="icon" href="/static/favicon.svg?v={{ v_statique }}" type="image/svg+xml">
+<link rel="stylesheet" href="/static/banc.css?v={{ v_statique }}">
+</head>
+<body class="historique">
+<header class="entete">
+  <p class="fil"><a href="/passages/">← Tous les passages</a> · <a href="/passages/{{ p.id }}.json">JSON</a></p>
+  <h1>Passage {{ p.id }}</h1>
+  <p class="sous-titre">{{ p.user_agent | court_ua }} · verdict recalculé avec les règles du jour (v{{ v.version }}).</p>
+</header>
+<main>
+  {% set final_serveur = True %}
+  {% include "_synthese.html" %}
+
+  <section class="bloc">
+    <h2>Connexion vue par le serveur</h2>
+    <table class="fiche">
+      <tr><th>Adresse IP</th><td><code>{{ p.ip }}</code></td></tr>
+      <tr><th>Adresse demandée</th><td><code>{{ p.serveur.chemin }}</code></td></tr>
+      <tr><th>User-Agent (en-tête)</th><td><code>{{ p.user_agent or "(absent)" }}</code></td></tr>
+      <tr><th>Ouvert le</th><td>{{ p.cree_le | heure_paris }}</td></tr>
+      <tr><th>Dernière mesure</th><td>{{ p.maj_le | heure_paris }}</td></tr>
+    </table>
+    <h3>En-têtes reçus, dans l'ordre</h3>
+    <table class="en-tetes">
+      {% for nom, valeur in p.en_tetes %}
+      <tr class="{{ 'cloudflare' if nom.lower() in AJOUTES_PAR_CLOUDFLARE or nom.lower() == 'x-forwarded-for' else '' }}"><th>{{ nom }}</th><td>{{ valeur }}</td></tr>
+      {% endfor %}
+    </table>
+  </section>
+
+  <section class="bloc">
+    <h2>Observations du serveur</h2>
+    <pre class="json">{{ serveur_json }}</pre>
+  </section>
+
+  <section class="bloc">
+    <h2>Mesures envoyées par le navigateur</h2>
+    <pre class="json">{{ signaux_json }}</pre>
+  </section>
+</main>
+</body>
+</html>

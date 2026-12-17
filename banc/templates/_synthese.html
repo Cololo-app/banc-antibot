@@ -1,0 +1,39 @@
+{# Boîte de synthèse : rendue ici côté serveur, puis mise à jour par banc.js (même structure). #}
+<section id="synthese" class="synthese {{ v.statut }}" aria-live="polite">
+  <div class="resultat">
+    <span class="pastille" aria-hidden="true"></span>
+    <div>
+      <p class="libelle" id="resultat-libelle">{{ v.libelle }}</p>
+      <p class="niveaux" id="resultat-niveaux">{{ v.resume_niveaux }}</p>
+    </div>
+  </div>
+  <div class="axes">
+    {% for axe, nom_axe in [("anonymat", "Anonymat"), ("humanisation", "Humanisation")] %}
+    <div class="axe">
+      <h2>{{ nom_axe }}</h2>
+      <ul id="axe-{{ axe }}">
+        {% for c in v.criteres if c.axe == axe %}
+        <li class="critere {{ c.statut }}" data-code="{{ c.code }}">
+          <span class="icone" aria-hidden="true"></span>
+          <span class="corps">
+            <span class="titre"><span class="code">{{ c.code }}</span> {{ c.titre }}</span>
+            <span class="detail">{{ c.detail }}</span>
+          </span>
+          <span class="etat">{{ {"reussi": "RÉUSSI", "echec": "ÉCHEC", "non_mesure": "NON MESURÉ", "en_attente": "EN COURS"}[c.statut] }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="meta">
+    Passage <code>{{ p.id }}</code> · {{ p.cree_le | heure_paris }} · IP vue : <code>{{ p.ip }}</code>
+    {% if p.etiquette %} · étiquette : <code>{{ p.etiquette }}</code>{% endif %}
+    · règles v{{ v.version }}
+  </p>
+  {% if v.statut != "en_cours" and final_serveur %}
+  <p id="verdict-final" class="final" data-statut="{{ v.statut }}" data-echecs="{{ v.echecs | length }}">
+    Verdict final : {{ v.libelle }}{% if v.echecs %} ({{ v.echecs | join(", ") }}){% endif %}.
+  </p>
+  {% endif %}
+</section>
