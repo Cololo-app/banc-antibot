@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="/static/{{ v_statique }}/banc.css">
 <script type="module" src="/static/{{ v_statique }}/banc.js"></script>
 </head>
-<body data-passage="{{ p.id }}">
+<body data-passage="{{ p.id }}" data-stun="{{ stun }}">
 <header class="entete">
   <h1>Banc anti-bot</h1>
   <p class="sous-titre">Ce navigateur passe-t-il pour un humain ? Anonymat du réseau et humanisation du navigateur.</p>
@@ -74,6 +74,20 @@
       <tr><th>Empreinte de l'instantané</th><td><code id="emp-instantane">pas encore de mesure</code></td></tr>
     </table>
     <p class="note">Comme l'outil Fingerprint de Proxidize : canvas, WebGL et audio rendent des valeurs connues qui sont ensuite relues, deux fois chacune. Un écart veut dire qu'un bruit a été ajouté pour masquer l'empreinte, ce qu'aucun navigateur ordinaire ne fait. L'empreinte de l'instantané change quand l'identité du navigateur change.</p>
+  </section>
+
+  <section class="bloc" id="webrtc-dns">
+    <h2>WebRTC et DNS</h2>
+    <table class="fiche">
+      <tr><th>Recherche d'adresses</th><td id="wr-etat">pas encore de mesure</td></tr>
+      <tr><th>Adresses publiques trouvées</th><td id="wr-publics">pas encore de mesure</td></tr>
+      <tr><th>Adresses du réseau local</th><td id="wr-locaux">pas encore de mesure</td></tr>
+      <tr><th>Vu par notre serveur STUN</th><td id="wr-stun">pas encore de mesure</td></tr>
+      <tr><th>Serveurs en erreur</th><td id="wr-erreurs">pas encore de mesure</td></tr>
+      <tr><th>Résolveurs DNS</th><td id="dns-resolveurs">pas encore de mesure</td></tr>
+      <tr><th>Requêtes DNS d'essai</th><td id="dns-requetes">pas encore de mesure</td></tr>
+    </table>
+    <p class="note">Comme l'outil WebRTC Leak Test de Proxidize : la page demande son adresse aux serveurs STUN de Google et Cloudflare, puis au nôtre. Le nôtre compte le plus : il voit de quelle adresse part vraiment l'UDP, même si le navigateur réécrit celle qu'il annonce. Il ne relaie jamais rien. Les résolveurs DNS sont vus par ipleak.net, interrogé avec des noms tirés au hasard.</p>
   </section>
 
   <section class="bloc" id="connexion">

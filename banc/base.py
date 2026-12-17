@@ -142,6 +142,21 @@ class Base:
                              (json.dumps(serveur, ensure_ascii=False), ident))
             self._cx.commit()
 
+    def ajouter_source_udp(self, ident: str, ip: str, port: int) -> bool:
+        """Note d'où part l'UDP d'un passage (vu par notre serveur STUN). Faux si le passage est inconnu."""
+        with self._verrou:
+            ligne = self._cx.execute("SELECT serveur, cree_le FROM passages WHERE id = ?", (ident,)).fetchone()
+            if ligne is None or (maintenant() - datetime.fromisoformat(ligne["cree_le"])).total_seconds() > 3600:
+                return False
+            serveur = json.loads(ligne["serveur"])
+            udp = serveur.setdefault("udp", [])
+            if len(udp) < 10 and not any(u["ip"] == ip and u["port"] == port for u in udp):
+                udp.append({"ip": ip, "port": port, "preuve": "identifiant du passage"})
+                self._cx.execute("UPDATE passages SET serveur = ? WHERE id = ?",
+                                 (json.dumps(serveur, ensure_ascii=False), ident))
+                self._cx.commit()
+        return True
+
     # -- cache des avis sur les IP (proxycheck.io…) ----------------------------------------
     def cache_lire(self, ip: str, source: str, duree_s: float) -> Optional[dict[str, Any]]:
         limite = time.time() - duree_s

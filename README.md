@@ -29,7 +29,7 @@ un tiret gris quand la mesure n'a pas pu se faire (ni pour ni contre). Résultat
 anonymat et humanisation. Quand tout est mesuré, la page ajoute la ligne `#verdict-final`
 (attributs `data-statut` = `humain` ou `robot`, et `data-echecs`).
 
-Critères en place (lots 1 à 4) :
+Critères en place (lots 1 à 5) :
 
 | Code | Critère | Comment |
 |---|---|---|
@@ -39,6 +39,10 @@ Critères en place (lots 1 à 4) :
 | A4 | Langues cohérentes | `navigator.languages` non vide, égal à l'en-tête Accept-Language (sans les poids), première langue plausible pour le pays |
 | A5 | Aucun en-tête de proxy | Via, Forwarded, X-Real-IP… ; X-Forwarded-For autre que celui que pose Cloudflare |
 | A6 | Aucune adresse du hub ni du VPS des sites | IP de la connexion et valeurs des en-têtes, comparées à `BANC_ADRESSES_SURVEILLEES` |
+| A7 | WebRTC sans fuite d'adresse | toute adresse publique trouvée = IP de la connexion (ou IPv4/IPv6 du même opérateur) ; adresses locales masquées (`.local`) ; aucun UDP parti d'ailleurs, vu par notre STUN |
+| A8 | WebRTC répond comme chez un abonné | adresse publique trouvée par STUN, celle d'où part l'UDP vu par notre serveur ; muet, absent ou adresse réécrite = échec |
+| A9 | DNS : aucune résolution par nos serveurs | résolveurs vus par ipleak.net : aucun dans `BANC_ADRESSES_SURVEILLEES` ni dans nos AS (`BANC_AS_A_NOUS`, OVH) |
+| A10 | DNS : résolveur de l'opérateur | un résolveur du même opérateur que la connexion (Free fixe et mobile comptent ensemble, etc.) |
 | H1 | JavaScript, cookies et stockage acceptés | cookie du serveur revenu, cookie JavaScript, localStorage, sessionStorage, IndexedDB ; sans JavaScript au bout de 30 s : échec |
 | H2 | User-Agent cohérent | robot déclaré (curl, HeadlessChrome…) ; en-tête = `navigator.userAgent` ; moteur réel (Gecko, Blink, WebKit, `eval.toString()`) = moteur annoncé ; `platform`, `oscpu`, `vendor`, `productSub` conformes ; Client Hints et Sec-CH-UA présents si et seulement si Chromium, et d'accord avec le User-Agent |
 | H3 | Aucun mensonge détectable | ~30 getters et fonctions sensibles natifs (texte `[native code]`, aussi vu depuis un iframe ; pas de `prototype` ; refus d'un faux objet) ; rien posé sur `navigator` ou `screen` ; iframe vierge et Worker identiques à la page |
@@ -62,6 +66,10 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
   page) et liste Tor tout de suite ; avis de proxycheck.io en tâche de fond (sans clé :
   100 requêtes par jour, avis gardé 24 h par IP dans la base). Le service recharge la liste
   Tor toutes les heures et la base DB-IP du mois une fois par jour si besoin.
+- `banc/stun.py` : notre serveur STUN, en UDP sur `BANC_STUN` (51.68.127.238:3478, ouvert à tous
+  dans ufw), dans le même service. Il voit de quelle adresse part vraiment l'UDP, même quand le
+  navigateur réécrit celle qu'il annonce (Camoucat). La page lui envoie l'identifiant du passage
+  par une demande « turn: » ; il note l'adresse et refuse toute allocation : il ne relaie rien.
 - `banc/fuseaux.py` : fuseaux par pays et alias, lus dans `/usr/share/zoneinfo`.
 - `banc/navigateur.py` : décodage du User-Agent (navigateur, moteur, système, appareil, appli,
   robot) et valeurs attendues par système et par moteur.

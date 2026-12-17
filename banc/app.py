@@ -34,7 +34,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import config, ip as fiches_ip, navigateur, regles
+from . import config, ip as fiches_ip, navigateur, regles, stun
 from .base import PARIS, Base, maintenant, nouvel_id
 
 log = logging.getLogger("banc")
@@ -49,6 +49,7 @@ bases_ip = fiches_ip.Bases()
 templates = Jinja2Templates(directory=str(DOSSIER / "templates"))
 client_http: Optional[httpx.AsyncClient] = None
 taches_ip: dict[str, asyncio.Task] = {}          # avis de proxycheck.io en cours, par passage
+serveur_stun: Optional[stun.ServeurSTUN] = None
 
 
 def _version_statique() -> str:
@@ -219,7 +220,51 @@ async def attendre_fiche_ip(ident: str, delai: float = 6.0) -> None:
 def fiche_ip(p: dict[str, Any]) -> dict[str, Any]:
     serveur = p.get("serveur") or {}
     return {"ip_info": serveur.get("ip_info"), "proxycheck": serveur.get("proxycheck"),
-            "horloge_ecart_ms": serveur.get("horloge_ecart_ms")}
+            "horloge_ecart_ms": serveur.get("horloge_ecart_ms"),
+            "reseau_webrtc": serveur.get("reseau_webrtc"), "resolveurs": serveur.get("resolveurs")}
+
+
+# --------------------------------------------------------------------------------------------
+# WebRTC et DNS : ce que notre STUN a vu, et à qui sont les adresses
+# --------------------------------------------------------------------------------------------
+def _noter_udp(ident: str, ip: str, port: int) -> None:
+    try:
+        base.ajouter_source_udp(ident, ip, port)
+    except Exception as e:  # noqa: BLE001 — un paquet UDP ne doit jamais faire tomber le service
+        log.warning("source UDP de %s non notée : %s", ident, e)
+
+
+def _fiche_courte(ip: str) -> dict[str, Any]:
+    f = bases_ip.fiche_locale(ip)
+    return {"ip": ip, "as": f.get("as"), "operateur": f.get("operateur"), "pays_code": f.get("pays_code"),
+            "surveillee": regles.adresse_surveillee(ip)}
+
+
+def observer_webrtc(p: dict[str, Any], donnees: dict[str, Any]) -> dict[str, Any]:
+    """Sources UDP vues par notre STUN pour ce passage, et fiches des adresses publiques trouvées."""
+    candidats = [c for c in donnees.get("candidats") or [] if isinstance(c, dict)]
+    sources = list((p.get("serveur") or {}).get("udp") or [])
+    if serveur_stun is not None:
+        ports = {c.get("port") for c in candidats if c.get("type") in ("srflx", "prflx") and isinstance(c.get("port"), int)}
+        ouvert = datetime.fromisoformat(p["cree_le"]).timestamp()
+        for ip, port in serveur_stun.sources_recentes(ports, ouvert):
+            if not any(s["ip"] == ip and s["port"] == port for s in sources):
+                sources.append({"ip": ip, "port": port, "preuve": "port du candidat"})
+    adresses = [c.get("adresse") for c in candidats] + [c.get("adresse_liee") for c in candidats] + [s["ip"] for s in sources]
+    fiches = {}
+    for adresse in dict.fromkeys(str(x) for x in adresses if x):
+        if regles.adresse_publique(adresse) and len(fiches) < 20:
+            fiches[adresse] = _fiche_courte(adresse)
+    return {"stun_actif": serveur_stun is not None, "sources": sources, "fiches": fiches}
+
+
+def observer_dns(donnees: dict[str, Any]) -> list[dict[str, Any]]:
+    resolveurs = donnees.get("resolveurs") if isinstance(donnees.get("resolveurs"), dict) else {}
+    sortie = []
+    for ip, nombre in list(resolveurs.items())[:60]:
+        if regles.adresse_publique(ip) or regles.adresse_surveillee(ip):
+            sortie.append(_fiche_courte(ip) | {"nombre": nombre if isinstance(nombre, int) else 1})
+    return sortie
 
 
 # --------------------------------------------------------------------------------------------
@@ -256,7 +301,8 @@ async def page_test(request: Request) -> Response:
              _court_ua(passage["user_agent"]))
     reponse = templates.TemplateResponse(request, "page.html", {"p": passage, "v": verdicts,
                                                                  "f": passage["serveur"]["ip_info"],
-                                                                 "u": navigateur.decoder(passage["user_agent"])})
+                                                                 "u": navigateur.decoder(passage["user_agent"]),
+                                                                 "stun": config.STUN if serveur_stun else ""})
     https = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
     reponse.set_cookie(COOKIE, passage["id"], max_age=3600, path="/", secure=https, httponly=True,
                        samesite="lax")
@@ -291,6 +337,10 @@ async def recevoir_signaux(request: Request) -> Response:
     if groupe == "geo" and isinstance(donnees.get("horloge_ms"), (int, float)):
         # Écart entre l'horloge du navigateur et celle du serveur (le trajet ajoute quelques centaines de ms).
         observations["horloge_ecart_ms"] = round(donnees["horloge_ms"] - time.time() * 1000)
+    if groupe == "webrtc":
+        observations["reseau_webrtc"] = observer_webrtc(p, donnees)
+    elif groupe == "dns":
+        observations["resolveurs"] = observer_dns(donnees)
     fin = bool(message.get("fin"))
     if fin:
         await attendre_fiche_ip(ident)
@@ -386,7 +436,7 @@ async def robots(request: Request) -> Response:
 
 ENTETES_SECURITE = [
     (b"content-security-policy",
-     b"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; "
+     b"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://*.ipleak.net; "
      b"worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-content-type-options", b"nosniff"),
@@ -452,12 +502,20 @@ routes = [
 
 @contextlib.asynccontextmanager
 async def cycle_de_vie(_app):
-    global client_http
+    global client_http, serveur_stun
     client_http = httpx.AsyncClient(headers={"User-Agent": "banc-antibot/1"})
     boucle = asyncio.create_task(fiches_ip.boucle_mises_a_jour(bases_ip)) if config.MISES_A_JOUR else None
+    transport_stun = None
+    if config.STUN:
+        try:
+            transport_stun, serveur_stun = await stun.ouvrir(config.STUN, _noter_udp)
+        except OSError as e:          # la page marche sans : le critère A8 le dira
+            log.warning("serveur STUN non ouvert sur %s : %s", config.STUN, e)
     try:
         yield
     finally:
+        if transport_stun:
+            transport_stun.close()
         if boucle:
             boucle.cancel()
         await client_http.aclose()

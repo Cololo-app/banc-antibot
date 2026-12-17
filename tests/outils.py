@@ -20,6 +20,7 @@ IP_HUB = "51.68.127.238"
 # Tests silencieux : les journaux de requêtes noient le résultat.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("banc").setLevel(logging.WARNING)
+logging.getLogger("asyncio").setLevel(logging.WARNING)
 
 
 # --- Fiches IP fabriquées (les vraies bases DB-IP ne sont pas dans le dossier de test) ----------
@@ -120,3 +121,31 @@ def empreinte_windows(**changes):
     for cle, valeur in changes.items():
         e[cle] = {**e[cle], **valeur} if isinstance(valeur, dict) and isinstance(e.get(cle), dict) else valeur
     return e
+
+
+# --- WebRTC et DNS d'un abonné Free Mobile (lot 5) ----------------------------------------------
+FICHE_GOOGLE = {"as": 15169, "operateur": "Google LLC", "pays_code": "FR"}
+
+
+def candidat(type_="srflx", adresse=IP_FREE, protocole="udp", port=51234, delai=210, liee="0.0.0.0", **autres):
+    return {"type": type_, "adresse": adresse, "protocole": protocole, "port": port, "delai_ms": delai,
+            "adresse_liee": liee if type_ != "host" else None, "tcp": None, "serveur": None, **autres}
+
+
+MASQUEE = candidat("host", "0d3b-a1.local", port=9)
+
+
+def signaux_webrtc(*candidats, **changes):
+    return {"etat": "complet", "duree_ms": 640, "candidats": list(candidats) or [candidat(), dict(MASQUEE)],
+            "erreurs": [], **changes}
+
+
+SIGNAUX_DNS = {"session": "abcdefgh", "reponses": 12, "perdues": 0, "duree_ms": 900, "resolveurs": {"212.27.40.240": 4}}
+
+
+def observations(sources=({"ip": IP_FREE, "port": 51234, "preuve": "identifiant du passage"},), fiches=None,
+                 resolveurs=None):
+    free = {"as": 51207, "operateur": "Free Mobile SAS", "pays_code": "FR"}
+    return {"reseau_webrtc": {"stun_actif": True, "sources": list(sources), "fiches": fiches or {IP_FREE: free}},
+            "resolveurs": resolveurs if resolveurs is not None else
+            [{"ip": "212.27.40.240", "as": 12322, "operateur": "Free SAS", "pays_code": "FR", "surveillee": None, "nombre": 4}]}

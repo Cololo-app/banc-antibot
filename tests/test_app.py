@@ -8,7 +8,7 @@ import unittest
 from starlette.testclient import TestClient
 
 from banc import app as module_app
-from tests.outils import FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, UA_FIREFOX, avis, empreinte_windows, geo_paris, identite_firefox
+from tests.outils import FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, UA_FIREFOX, avis, SIGNAUX_DNS, candidat, empreinte_windows, geo_paris, identite_firefox, signaux_webrtc
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -47,7 +47,8 @@ def client_cloudflare(test):
 
 def mesures(client, ident, ip=IP_FREE, geo=None):
     """Envoie les groupes comme banc.js : socle, identite, puis geo marqué « fin ». Rend les verdicts."""
-    for groupe, donnees in (("socle", SOCLE_OK), ("identite", identite_firefox()), ("empreinte", empreinte_windows())):
+    for groupe, donnees in (("socle", SOCLE_OK), ("identite", identite_firefox()), ("empreinte", empreinte_windows()),
+                            ("webrtc", signaux_webrtc(candidat(adresse=ip))), ("dns", SIGNAUX_DNS)):
         r = client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(ip),
                         json={"groupe": groupe, "donnees": donnees})
         assert r.status_code == 200, r.text
@@ -99,7 +100,7 @@ class PageEtMesures(unittest.TestCase):
         _, ident = self.ouvrir()
         v = mesures(self.client, ident)
         self.assertEqual(v["statut"], "humain", v)
-        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 6/6")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 10/10 · Humanisation 6/6")
         self.assertEqual(v["fiche_ip"]["proxycheck"]["type"], "Wireless")
         self.assertLess(abs(v["fiche_ip"]["horloge_ecart_ms"]), 5000)
         p = module_app.base.lire(ident)
@@ -138,6 +139,15 @@ class PageEtMesures(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(module_app.base.lire(ident)["signaux"]["fermeture"]["duree_ms"], 1234)
 
+    def test_source_udp_vue_par_notre_stun(self):
+        _, ident = self.ouvrir()
+        module_app._noter_udp(ident, IP_HUB, 40000)          # ce que fait le serveur STUN
+        module_app._noter_udp("20260101-000000-abcdef", IP_HUB, 40000)      # passage inconnu : sans effet
+        v = mesures(self.client, ident)
+        self.assertEqual(v["echecs"], ["A6", "A7", "A8"])
+        self.assertEqual(v["fiche_ip"]["reseau_webrtc"]["sources"][0]["ip"], IP_HUB)
+        self.assertEqual(v["fiche_ip"]["resolveurs"][0]["ip"], "212.27.40.240")
+
     def test_envois_refuses(self):
         _, ident = self.ouvrir()
         url = f"/api/passages/{ident}/signaux"
@@ -153,7 +163,7 @@ class PageEtMesures(unittest.TestCase):
     def test_hub_et_en_tete_de_proxy(self):
         _, ident = self.ouvrir(ip=IP_HUB, Via="1.1 proxy")
         v = mesures(self.client, ident, ip=IP_HUB)
-        self.assertEqual(v["echecs"], ["A1", "A5", "A6"])
+        self.assertEqual(v["echecs"], ["A1", "A5", "A6", "A10"])      # A10 : connexion OVH, résolveur Free
 
     def test_limite_de_passages(self):
         module_app.limiteur._vus.clear()

@@ -192,3 +192,36 @@ export function afficherEmpreinte(e) {
   remplir("emp-voix", v.absente ? "API absente" : `${texte(v.nombre)} voix${v.nombre ? ` : ${(v.noms || []).slice(0, 8).join(", ")}` : ""}`);
   remplir("emp-instantane", texte(e.instantane));
 }
+
+export function afficherWebRTC(w, reseau) {
+  const r = reseau || {};
+  const fiches = r.fiches || {};
+  const nommer = (ip) => (fiches[ip] && fiches[ip].operateur ? `${ip} (${fiches[ip].operateur})` : ip);
+  if (w.absent) {
+    remplir("wr-etat", "WebRTC absent de ce navigateur");
+    return;
+  }
+  remplir("wr-etat", w.erreur ? `échec : ${w.erreur}` : `recherche « ${w.etat} » en ${(w.duree_ms / 1000).toFixed(1).replace(".", ",")} s`);
+  const candidats = w.candidats || [];
+  const locaux = candidats.filter((c) => c.type === "host");
+  const publics = candidats.filter((c) => c.type !== "host");
+  remplir("wr-publics", publics.length ? publics.map((c) =>
+    `${nommer(c.adresse)}:${c.port} en ${c.protocole.toUpperCase()}, +${c.delai_ms} ms`).join(" ; ")
+    : "aucune : aucun serveur STUN n'a donné d'adresse publique");
+  remplir("wr-locaux", locaux.length ? locaux.map((c) =>
+    `${/\.local$/.test(c.adresse || "") ? "masquée (.local)" : `EXPOSÉE : ${c.adresse}`} en ${c.protocole.toUpperCase()}`)
+    .filter((x, i, l) => l.indexOf(x) === i).join(" ; ") : "aucune");
+  const sources = r.sources || [];
+  remplir("wr-stun", !r.stun_actif ? "non activé" : sources.length ? sources.map((s) =>
+    `UDP reçu de ${nommer(s.ip)}:${s.port} (preuve : ${s.preuve})`).join(" ; ") : "rien reçu de ce navigateur");
+  const erreurs = w.erreurs || [];
+  remplir("wr-erreurs", erreurs.length ? erreurs.slice(0, 4).map((x) => `${x.serveur || "?"} : ${x.code} ${x.texte}`).join(" ; ") : "aucune");
+}
+
+export function afficherDNS(d, resolveurs) {
+  remplir("dns-requetes", `${d.reponses} réponses sur ${d.reponses + d.perdues} en ${(d.duree_ms / 1000).toFixed(1).replace(".", ",")} s`);
+  const liste = resolveurs || [];
+  remplir("dns-resolveurs", liste.length ? liste.slice(0, 8).map((x) =>
+    `${x.ip} (${x.operateur || "opérateur inconnu"}${x.pays_code ? `, ${x.pays_code}` : ""})${x.surveillee ? " — CHEZ NOUS" : ""}`).join(" ; ")
+    : "aucun vu");
+}

@@ -5,12 +5,15 @@
  * reçus. Quand le verdict est définitif, elle ajoute #verdict-final (pour wait_selector).
  */
 import {
-  afficherEmpreinte, afficherFicheIP, afficherFinal, afficherIdentite, afficherMesuresSocle, afficherVerdicts,
+  afficherDNS, afficherEmpreinte, afficherFicheIP, afficherFinal, afficherIdentite, afficherMesuresSocle,
+  afficherVerdicts, afficherWebRTC,
 } from "./affichage.js";
+import { mesurerDNS } from "./mesures/dns.js";
 import { mesurerEmpreinte } from "./mesures/empreinte.js";
 import { mesurerGeo } from "./mesures/geo.js";
 import { mesurerIdentite } from "./mesures/identite.js";
 import { mesurerSocle } from "./mesures/socle.js";
+import { mesurerWebRTC } from "./mesures/webrtc.js";
 import { T0, nomErreur } from "./outils.js";
 
 const ID = document.body.dataset.passage;
@@ -32,6 +35,9 @@ async function envoyer(groupe, donnees, fin = false) {
 // ---------------------------------------------------------------------------------------
 async function principal() {
   try {
+    // WebRTC et DNS attendent des serveurs : lancés tout de suite, relevés à la fin.
+    const promesseWebRTC = mesurerWebRTC(ID, document.body.dataset.stun);
+    const promesseDNS = mesurerDNS();
     const socle = await mesurerSocle();
     afficherMesuresSocle(socle);
     let v = await envoyer("socle", socle);
@@ -43,6 +49,14 @@ async function principal() {
     const empreinte = await mesurerEmpreinte();
     try { afficherEmpreinte(empreinte); } catch (e) { /* idem */ }
     v = await envoyer("empreinte", empreinte);
+    afficherVerdicts(v);
+    const webrtc = await promesseWebRTC;
+    v = await envoyer("webrtc", webrtc);
+    try { afficherWebRTC(webrtc, (v.fiche_ip || {}).reseau_webrtc); } catch (e) { /* idem */ }
+    afficherVerdicts(v);
+    const dns = await promesseDNS;
+    v = await envoyer("dns", dns);
+    try { afficherDNS(dns, (v.fiche_ip || {}).resolveurs); } catch (e) { /* idem */ }
     afficherVerdicts(v);
     const geo = mesurerGeo();
     v = await envoyer("geo", geo, true);

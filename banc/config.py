@@ -36,6 +36,11 @@ ECART_HORLOGE_MAX_S = float(_env("ECART_HORLOGE_MAX_S", "60"))
 PROXYCHECK_CLE = _env("PROXYCHECK_CLE")
 MISES_A_JOUR = _env("MISES_A_JOUR", "1") == "1"      # liste Tor et DB-IP téléchargées par le service
 
+# Lot 5 : notre serveur STUN (« 51.68.127.238:3478 », vide = aucun) et AS de nos hébergeurs :
+# un résolveur DNS qui en vient trahit une résolution faite par le hub (critère A9).
+STUN = _env("STUN")
+AS_A_NOUS = {int(x) for x in _env("AS_A_NOUS", "16276").split(",") if x.strip()}
+
 # Un passage ne reçoit plus de mesures au-delà de ce délai après son ouverture (s).
 DUREE_MAX_PASSAGE = 3600
 

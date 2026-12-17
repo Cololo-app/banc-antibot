@@ -22,7 +22,7 @@ from .fuseaux import canonique, decalage_js_attendu, fuseaux_du_pays
 from .navigateur import (OSCPU_FIREFOX, PLATEFORMES, PLATEFORMES_CH, PRODUCT_SUB, VENDORS, decoder,
                          majeure)
 
-VERSION = 4
+VERSION = 5
 
 REUSSI, ECHEC, NON_MESURE, EN_ATTENTE = "reussi", "echec", "non_mesure", "en_attente"
 AXES = (("anonymat", "Anonymat"), ("humanisation", "Humanisation"))
@@ -68,6 +68,17 @@ def _surveillee(adresse: str) -> Optional[str]:
         if ip.version == reseau.version and ip in reseau:
             return nom
     return None
+
+
+adresse_surveillee = _surveillee
+PLAGE_PARTAGEE = ipaddress.ip_network("100.64.0.0/10")          # CGNAT des opérateurs, Tailscale
+
+
+def adresse_publique(adresse: Any) -> bool:
+    try:
+        return ipaddress.ip_address(str(adresse).strip("[]")).is_global
+    except ValueError:
+        return False
 
 
 _JETON_IP = re.compile(r"[0-9A-Fa-f:.]{7,45}")
@@ -120,11 +131,184 @@ def a6_adresses_surveillees(p: dict[str, Any], quand: datetime) -> tuple[str, st
             nom = _surveillee(adresse)
             if nom and adresse != p["ip"]:
                 vues.append(f"l'en-tête {entete} contient « {nom} » ({adresse})")
+    for c in _candidats(p):
+        for adresse in (c.get("adresse"), c.get("adresse_liee")):
+            nom = _surveillee(str(adresse or ""))
+            if nom:
+                vues.append(f"WebRTC annonce l'adresse de « {nom} » ({adresse})")
+    for s in _reseau_webrtc(p).get("sources") or []:
+        nom = _surveillee(s.get("ip", ""))
+        if nom and s["ip"] != p["ip"]:
+            vues.append(f"l'UDP de WebRTC part de « {nom} » ({s['ip']}), vu par notre serveur STUN")
+    for x in (p.get("serveur") or {}).get("resolveurs") or []:
+        nom = _surveillee(x.get("ip", ""))
+        if nom:
+            vues.append(f"la résolution DNS passe par « {nom} » ({x['ip']})")
     if vues:
         texte = " ; ".join(dict.fromkeys(vues))
         return ECHEC, texte[0].upper() + texte[1:] + "."
     noms = ", ".join(nom for nom, _ in config.ADRESSES_SURVEILLEES)
-    return REUSSI, f"Aucune adresse surveillée ({noms}) dans l'IP de la connexion ni dans les en-têtes."
+    lieux = "l'IP de la connexion et les en-têtes"
+    if (p.get("signaux") or {}).get("webrtc"):
+        lieux += ", WebRTC et les résolveurs DNS"
+    return REUSSI, f"Aucune adresse surveillée ({noms}) dans {lieux}."
+
+
+# --------------------------------------------------------------------------------------------
+# Lot 5 : WebRTC et DNS
+# --------------------------------------------------------------------------------------------
+MEME_OPERATEUR = ({12322, 51207}, {3215, 5511}, {15557, 8228}, {5410})     # Free, Orange, SFR, Bouygues
+
+
+def _webrtc(p: dict[str, Any]) -> Optional[dict[str, Any]]:
+    w = (p.get("signaux") or {}).get("webrtc")
+    return w if isinstance(w, dict) else None
+
+
+def _candidats(p: dict[str, Any]) -> list[dict[str, Any]]:
+    return [c for c in (_webrtc(p) or {}).get("candidats") or [] if isinstance(c, dict)]
+
+
+def _reseau_webrtc(p: dict[str, Any]) -> dict[str, Any]:
+    return (p.get("serveur") or {}).get("reseau_webrtc") or {}
+
+
+def meme_operateur(a: Any, b: Any, nom_a: Optional[str] = None, nom_b: Optional[str] = None) -> bool:
+    if a and b and (a == b or any(a in g and b in g for g in MEME_OPERATEUR)):
+        return True
+    premier = lambda n: (n or "").split()[0].lower() if (n or "").split() else ""  # noqa: E731
+    return bool(premier(nom_a)) and premier(nom_a) == premier(nom_b)
+
+
+def _classer_webrtc(p: dict[str, Any], adresse: str) -> str:
+    """connexion, double_pile (IPv6/IPv4 du même opérateur), partagee, locale, autre, masquee ou illisible."""
+    if adresse.endswith(".local"):
+        return "masquee"
+    try:
+        a, connexion = ipaddress.ip_address(adresse.strip("[]")), ipaddress.ip_address(p["ip"])
+    except ValueError:
+        return "illisible"
+    if a == connexion:
+        return "connexion"
+    if a.is_unspecified or a.is_loopback:
+        return "nulle"
+    if a.version == 4 and a in PLAGE_PARTAGEE:
+        return "partagee"
+    if not a.is_global:
+        return "locale"
+    f, moi = (_reseau_webrtc(p).get("fiches") or {}).get(adresse) or {}, _fiche(p)
+    if a.version != connexion.version and meme_operateur(f.get("as"), moi.get("as"), f.get("operateur"), moi.get("operateur")):
+        return "double_pile"
+    return "autre"
+
+
+def _nom_adresse(p: dict[str, Any], adresse: str) -> str:
+    f = (_reseau_webrtc(p).get("fiches") or {}).get(adresse) or {}
+    return f"{adresse} ({f['operateur']})" if f.get("operateur") else adresse
+
+
+def a7_webrtc_sans_fuite(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    w = _webrtc(p)
+    if w is None:
+        return _attente_js(p, quand, "le test WebRTC")
+    if w.get("absent"):
+        return REUSSI, "WebRTC est absent de ce navigateur : aucune fuite possible."
+    fuites = []
+    for c in _candidats(p):
+        adresse = str(c.get("adresse") or "")
+        classe = _classer_webrtc(p, adresse) if adresse else "nulle"
+        if classe == "autre":
+            fuites.append(f"WebRTC annonce {_nom_adresse(p, adresse)}, qui n'est pas l'IP de la connexion")
+        elif classe == "partagee":
+            fuites.append(f"WebRTC annonce {adresse}, une plage partagée (opérateur ou Tailscale)")
+        elif classe == "locale":
+            fuites.append(f"adresse du réseau local exposée : {adresse}")
+        elif classe == "illisible":
+            fuites.append(f"adresse illisible annoncée ({adresse[:40]})")
+        liee = str(c.get("adresse_liee") or "")
+        if liee and _classer_webrtc(p, liee) in ("locale", "autre", "partagee"):
+            fuites.append(f"adresse locale exposée par un candidat public : {liee}")
+    for s in _reseau_webrtc(p).get("sources") or []:
+        if _classer_webrtc(p, s["ip"]) not in ("connexion", "double_pile"):
+            fuites.append(f"notre serveur STUN voit l'UDP partir de {_nom_adresse(p, s['ip'])}, pas de l'IP de la connexion")
+    if fuites:
+        return ECHEC, _phrase(list(dict.fromkeys(fuites))[:3])
+    masquees = sum(_classer_webrtc(p, str(c.get("adresse") or "")) == "masquee" for c in _candidats(p))
+    reste = f" ; {masquees} adresse(s) locale(s) masquée(s) par un nom .local" if masquees else ""
+    if w.get("erreur"):
+        return NON_MESURE, f"Le test WebRTC a échoué ({w['erreur']})."
+    return REUSSI, f"Aucune adresse étrangère à la connexion parmi {len(_candidats(p))} trouvée(s){reste}."
+
+
+def a8_webrtc_comme_un_abonne(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    w = _webrtc(p)
+    if w is None:
+        return _attente_js(p, quand, "le test WebRTC")
+    if w.get("absent"):
+        return ECHEC, "WebRTC est absent, alors que tous les navigateurs courants l'ont."
+    if w.get("erreur"):
+        return NON_MESURE, f"Le test WebRTC a échoué ({w['erreur']})."
+    publics = [c for c in _candidats(p) if c.get("type") in ("srflx", "prflx") and adresse_publique(c.get("adresse"))]
+    if not publics:
+        udp = any(c.get("protocole") == "udp" for c in _candidats(p))
+        pourquoi = ("aucun serveur STUN ne répond" if udp else "il n'essaie même pas l'UDP, comme un navigateur "
+                    "forcé de passer par son proxy")
+        return ECHEC, f"WebRTC muet : {pourquoi}, alors que chez un abonné il trouve l'adresse publique en une fraction de seconde."
+    bonnes = [c for c in publics if _classer_webrtc(p, c["adresse"]) in ("connexion", "double_pile")]
+    if not bonnes:
+        return ECHEC, f"L'adresse publique trouvée ({publics[0]['adresse']}) n'est pas celle de la connexion ({p['ip']})."
+    r = _reseau_webrtc(p)
+    sources = r.get("sources") or []
+    meilleure = min(bonnes, key=lambda c: c.get("delai_ms") if isinstance(c.get("delai_ms"), int) else 10**9)
+    temps = f" en {meilleure['delai_ms']} ms" if isinstance(meilleure.get("delai_ms"), int) else ""
+    if not sources:
+        suite = " ; notre serveur STUN n'a rien reçu" if r.get("stun_actif") else ""
+        return REUSSI, f"Adresse publique {meilleure['adresse']} trouvée{temps}, celle de la connexion{suite}."
+    if not any(_classer_webrtc(p, s["ip"]) in ("connexion", "double_pile") for s in sources):
+        return ECHEC, (f"Adresse annoncée {meilleure['adresse']}, mais notre serveur STUN voit l'UDP partir de "
+                       f"{_nom_adresse(p, sources[0]['ip'])} : l'adresse WebRTC est réécrite.")
+    return REUSSI, (f"Adresse publique {meilleure['adresse']} trouvée{temps} ; notre serveur STUN voit bien "
+                    "l'UDP partir de cette adresse.")
+
+
+def _resolveurs(p: dict[str, Any]) -> Optional[list[dict[str, Any]]]:
+    return (p.get("serveur") or {}).get("resolveurs")
+
+
+def _liste_operateurs(resolveurs: list[dict[str, Any]]) -> str:
+    comptes: dict[str, int] = {}
+    for x in resolveurs:
+        comptes[x.get("operateur") or "opérateur inconnu"] = comptes.get(x.get("operateur") or "opérateur inconnu", 0) + 1
+    return ", ".join(f"{nom} ({n})" for nom, n in sorted(comptes.items(), key=lambda c: -c[1])[:3])
+
+
+def a9_dns_sans_fuite(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    if not (p.get("signaux") or {}).get("dns"):
+        return _attente_js(p, quand, "les résolveurs DNS")
+    resolveurs = _resolveurs(p) or []
+    if not resolveurs:
+        return NON_MESURE, "Aucun résolveur DNS vu : ipleak.net n'a pas répondu à temps."
+    fuites = [x for x in resolveurs if x.get("surveillee") or x.get("as") in config.AS_A_NOUS]
+    if fuites:
+        return ECHEC, (f"La résolution DNS passe par {fuites[0].get('operateur') or 'notre hébergeur'} ({fuites[0]['ip']}) : "
+                       "c'est chez nous, les noms sont résolus par le hub et non par le modem.")
+    return REUSSI, f"{len(resolveurs)} résolveur(s) DNS vu(s), aucun chez nous : {_liste_operateurs(resolveurs)}."
+
+
+def a10_dns_operateur(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    if not (p.get("signaux") or {}).get("dns"):
+        return _attente_js(p, quand, "les résolveurs DNS")
+    resolveurs = _resolveurs(p) or []
+    if not resolveurs:
+        return NON_MESURE, "Aucun résolveur DNS vu : ipleak.net n'a pas répondu à temps."
+    f = _fiche(p)
+    if not f.get("as"):
+        return NON_MESURE, "Opérateur de la connexion inconnu : rien à comparer."
+    siens = [x for x in resolveurs if meme_operateur(x.get("as"), f.get("as"), x.get("operateur"), f.get("operateur"))]
+    if siens:
+        return REUSSI, f"Résolveur DNS de l'opérateur : {siens[0].get('operateur')} ({siens[0]['ip']})."
+    return ECHEC, (f"Résolveurs DNS chez {_liste_operateurs(resolveurs)}, pas chez {f.get('operateur')} : "
+                   "le téléphone ou la box d'un abonné prend d'ordinaire ceux de son opérateur.")
 
 
 def h1_navigateur_actif(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
@@ -612,6 +796,10 @@ CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("A4", "anonymat", "Langues cohérentes", a4_langues),
     ("A5", "anonymat", "Aucun en-tête de proxy", a5_en_tetes_proxy),
     ("A6", "anonymat", "Aucune adresse du hub ni du VPS des sites", a6_adresses_surveillees),
+    ("A7", "anonymat", "WebRTC sans fuite d'adresse", a7_webrtc_sans_fuite),
+    ("A8", "anonymat", "WebRTC répond comme chez un abonné", a8_webrtc_comme_un_abonne),
+    ("A9", "anonymat", "DNS : aucune résolution par nos serveurs", a9_dns_sans_fuite),
+    ("A10", "anonymat", "DNS : résolveur de l'opérateur", a10_dns_operateur),
     ("H1", "humanisation", "JavaScript, cookies et stockage acceptés", h1_navigateur_actif),
     ("H2", "humanisation", "User-Agent cohérent", h2_user_agent),
     ("H3", "humanisation", "Aucun mensonge détectable", h3_mensonges),

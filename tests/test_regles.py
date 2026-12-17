@@ -8,7 +8,7 @@ from banc import regles
 from banc.base import maintenant
 from banc.ip import classer_as
 from tests.outils import (FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, UA_CHROME, UA_FIREFOX, avis,
-                          empreinte_windows, geo_paris, identite_chrome, identite_firefox)
+                          empreinte_windows, FICHE_GOOGLE, SIGNAUX_DNS, candidat, geo_paris, identite_chrome, identite_firefox, observations, signaux_webrtc)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -16,14 +16,15 @@ EN_TETES_FR = [["host", "antibot.naturef.fr"], ["accept-language", "fr-FR,fr;q=0
 
 
 def passage(ip=IP_FREE, en_tetes=None, signaux=None, cookie_retour=True, age_s=1.0, fin=True,
-            fiche=None, avis_ip="defaut", ecart_ms=150, ua=UA_FIREFOX):
+            fiche=None, avis_ip="defaut", ecart_ms=150, ua=UA_FIREFOX, reseau=None):
     """Par défaut : un abonné Free Mobile à Paris, Firefox honnête, mesures terminées."""
     cree = maintenant() - timedelta(seconds=age_s)
     if signaux is None:
         signaux = {"socle": SOCLE_OK, "identite": identite_firefox(), "empreinte": empreinte_windows(),
-                   "geo": geo_paris()}
+                   "webrtc": signaux_webrtc(), "dns": SIGNAUX_DNS, "geo": geo_paris()}
     serveur = {"cookie_retour": cookie_retour, "ip_info": fiche if fiche is not None else dict(FICHE_FREE, ip=ip),
                "proxycheck": avis() if avis_ip == "defaut" else avis_ip, "horloge_ecart_ms": ecart_ms}
+    serveur.update(reseau or observations())
     if fin and signaux:
         serveur["fin_le"] = maintenant().isoformat()
     return {"id": "20261217-120000-abcdef", "cree_le": cree.isoformat(), "maj_le": cree.isoformat(),
@@ -243,7 +244,7 @@ class Synthese(unittest.TestCase):
         v = regles.evaluer(passage())
         self.assertEqual(v["statut"], "humain", v["echecs"])
         self.assertEqual(v["libelle"], "Passe pour un humain")
-        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 6/6")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 10/10 · Humanisation 6/6")
 
     def test_en_cours(self):
         self.assertEqual(regles.evaluer(passage(age_s=1, signaux={}, fin=False))["statut"], "en_cours")
@@ -253,7 +254,7 @@ class Synthese(unittest.TestCase):
                                    age_s=40, signaux={}, fin=False, ua="python-httpx/0.29.0"))
         self.assertEqual(v["statut"], "robot")
         self.assertEqual(v["echecs"], ["A1", "A6", "H1", "H2"])
-        self.assertIn("6 non mesurés", v["resume_niveaux"])      # A3, A4, H3 à H6 : pas de JavaScript
+        self.assertIn("10 non mesurés", v["resume_niveaux"])     # A3, A4, A7 à A10, H3 à H6
 
     def test_regle_en_erreur_ne_casse_pas_la_synthese(self):
         p = passage()
@@ -452,6 +453,94 @@ class H6Systeme(unittest.TestCase):
     def test_vendeur_contredit(self):
         v = critere(avec_empreinte(webgl={"vendeur": "Google Inc. (AMD)"}, carte_worker={"vendeur": "Google Inc. (AMD)"}), "H6")
         self.assertIn("contredit", v["detail"])
+
+
+def reseau(webrtc=None, dns=None, **obs):
+    """Passage dont on change les mesures WebRTC ou DNS, et ce que le serveur a observé."""
+    signaux = {"socle": SOCLE_OK, "identite": identite_firefox(), "empreinte": empreinte_windows(),
+               "webrtc": webrtc or signaux_webrtc(), "dns": dns or SIGNAUX_DNS, "geo": geo_paris()}
+    return passage(signaux=signaux, reseau=observations(**obs))
+
+
+UDP_DU_HUB = ({"ip": IP_HUB, "port": 51234, "preuve": "identifiant du passage"},)
+
+
+class A7WebRTCSansFuite(unittest.TestCase):
+    def test_abonne(self):
+        v = critere(passage(), "A7")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("1 adresse(s) locale(s) masquée(s)", v["detail"])
+
+    def test_adresse_du_hub_annoncee(self):
+        p = reseau(signaux_webrtc(candidat(adresse=IP_HUB)), fiches={IP_HUB: {"as": 16276, "operateur": "OVH SAS"}})
+        for code in ("A6", "A7", "A8"):
+            self.assertEqual(critere(p, code)["statut"], regles.ECHEC, code)
+        self.assertIn("OVH SAS", critere(p, "A7")["detail"])
+
+    def test_udp_du_hub_malgre_une_bonne_annonce(self):
+        # Le cas que les STUN publics ne voient pas : annonce réécrite, UDP parti du hub.
+        p = reseau(sources=UDP_DU_HUB)
+        for code in ("A6", "A7", "A8"):
+            self.assertEqual(critere(p, code)["statut"], regles.ECHEC, code)
+        self.assertIn("notre serveur stun voit l'udp partir", critere(p, "A7")["detail"].lower())
+        self.assertIn("réécrite", critere(p, "A8")["detail"])
+
+    def test_adresse_locale_exposee(self):
+        v = critere(reseau(signaux_webrtc(candidat(), candidat("host", "192.168.122.1"))), "A7")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("192.168.122.1", v["detail"])
+
+    def test_double_pile_du_meme_operateur(self):
+        v6 = "2a0d:e487:18::1"
+        p = reseau(signaux_webrtc(candidat(), candidat(adresse=v6)), fiches={v6: {"as": 51207, "operateur": "Free Mobile SAS"}})
+        self.assertEqual(critere(p, "A7")["statut"], regles.REUSSI, critere(p, "A7")["detail"])
+
+
+class A8CommeUnAbonne(unittest.TestCase):
+    def test_confirme_par_notre_stun(self):
+        v = critere(passage(), "A8")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("voit bien l'UDP partir", v["detail"])
+
+    def test_muet(self):
+        v = critere(reseau(signaux_webrtc(candidat("host", "x.local", "tcp", 9))), "A8")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("n'essaie même pas l'UDP", v["detail"])
+        v = critere(reseau(signaux_webrtc(candidat("host", "x.local", "udp", 50000))), "A8")
+        self.assertIn("aucun serveur STUN ne répond", v["detail"])
+
+    def test_absent(self):
+        p = reseau({"absent": True, "candidats": []})
+        self.assertEqual(critere(p, "A7")["statut"], regles.REUSSI)
+        self.assertEqual(critere(p, "A8")["statut"], regles.ECHEC)
+
+    def test_notre_stun_n_a_rien_recu(self):
+        v = critere(reseau(sources=()), "A8")
+        self.assertEqual(v["statut"], regles.REUSSI)
+        self.assertIn("n'a rien reçu", v["detail"])
+
+
+class A9A10DNS(unittest.TestCase):
+    def test_resolveur_de_free(self):
+        for code in ("A9", "A10"):
+            v = critere(passage(), code)
+            self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+
+    def test_google(self):
+        p = reseau(resolveurs=[{"ip": "172.253.1.1", "surveillee": None, "nombre": 2, **FICHE_GOOGLE}])
+        self.assertEqual(critere(p, "A9")["statut"], regles.REUSSI)
+        v = critere(p, "A10")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("Google LLC (1), pas chez Free Mobile SAS", v["detail"])
+
+    def test_resolution_par_le_hub(self):
+        ovh = [{"ip": "51.178.111.228", "as": 16276, "operateur": "OVH SAS", "surveillee": None, "nombre": 4}]
+        v = critere(reseau(resolveurs=ovh), "A9")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("par le hub", v["detail"])
+
+    def test_ipleak_muet(self):
+        self.assertEqual(critere(reseau(resolveurs=[]), "A9")["statut"], regles.NON_MESURE)
 
 
 if __name__ == "__main__":

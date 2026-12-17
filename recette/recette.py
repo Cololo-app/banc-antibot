@@ -8,12 +8,12 @@ clients : un client sans JavaScript, le Chrome du hub sans fenêtre, et le MCP C
 un modem Free (connecteur « Navigateur + proxy », appelé sur 127.0.0.1:8110). Chaque lot ajoute
 ses contrôles. Résultat dans var/recette/derniere.json.
 
-Attendus (lots 1 à 4) :
+Attendus (lots 1 à 5) :
 - client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript), H2 (User-Agent
   de robot), A1 (IP d'hébergeur OVH) et A6 (hub) ;
-- Chrome du hub sans fenêtre : H1, A5, H3 et H5 réussis (un vrai Chrome ne ment pas et n'ajoute
-  pas de bruit), A1, A6, H2 (« HeadlessChrome ») et H6 (carte graphique logicielle SwiftShader)
-  en échec ;
+- Chrome du hub sans fenêtre : H1, A5, A8, H3 et H5 réussis (un vrai Chrome ne ment pas, n'ajoute
+  pas de bruit, et notre STUN voit son UDP), A1, A6, A9 (DNS résolu par OVH), H2
+  (« HeadlessChrome ») et H6 (carte graphique logicielle SwiftShader) en échec ;
 - MCP Camoucat : IP Free Mobile, et le bot lit le verdict dans la page. Son verdict est une
   mesure, pas la santé du banc : « humain » = OK ; « robot » = À SURVEILLER, avec les critères en
   échec (à corriger côté MCP ou proxys, pas dans le banc).
@@ -149,6 +149,31 @@ def statiques() -> None:
           f"{'oui' if f'/static/{version}/banc.js' in page else 'NON'}")
 
 
+@controle("notre serveur STUN")
+def stun_local() -> None:
+    """Une demande Binding depuis le hub. L'ouverture du pare-feu est prouvée par le passage du MCP."""
+    import ipaddress
+    import os
+    import socket
+    import struct
+    adresse = ENV.get("BANC_STUN", "")
+    if not adresse:
+        noter("notre serveur STUN", SURVEILLER, "BANC_STUN vide : serveur désactivé")
+        return
+    hote, _, port = adresse.rpartition(":")
+    transaction = os.urandom(12)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(3)
+        s.connect((hote, int(port)))
+        s.send(struct.pack("!HHI", 0x0001, 0, 0x2112A442) + transaction)
+        r = s.recv(200)
+        moi = s.getsockname()
+    masque = struct.pack("!I", 0x2112A442)
+    ip = str(ipaddress.ip_address(bytes(a ^ b for a, b in zip(r[28:32], masque))))
+    ok = r[:2] == b"\x01\x01" and r[8:20] == transaction and ip == moi[0]
+    noter("notre serveur STUN", OK if ok else ECHEC, f"{adresse} répond : il me voit en {ip} (je suis {moi[0]})")
+
+
 @controle("historique protégé")
 def historique() -> None:
     sans = httpx.get(f"{PUBLIC}/passages/", timeout=20).status_code
@@ -191,10 +216,10 @@ def chrome_du_hub(etiquette: str) -> None:
 
     texte = asyncio.run(lancer())
     p = attendre_passage(etiquette)
-    sains = {"H1", "A5", "H3", "H5"}
-    attendu = not (sains & set(p["echecs"])) and {"A1", "A6", "H2", "H6"} <= set(p["echecs"])
+    sains = {"H1", "A5", "A8", "H3", "H5"}
+    attendu = not (sains & set(p["echecs"])) and {"A1", "A6", "A9", "H2", "H6"} <= set(p["echecs"])
     noter("Chrome du hub sans fenêtre", OK if attendu else ECHEC,
-          ("attendu (A1, A6 : il sort par le hub ; H2 : HeadlessChrome ; H6 : carte logicielle) : " if attendu
+          ("attendu (A1, A6, A9 : il sort et résout par le hub ; H2 : HeadlessChrome ; H6 : carte logicielle) : " if attendu
            else "INATTENDU : ") + resume(p)
           + f" · page : « {texte[:90]} »")
 
@@ -247,7 +272,10 @@ def passage_mcp(etiquette: str) -> None:
     lu = next((morceau.split("\\n")[0] for morceau in texte.split("Verdict final : ")[1:]), None)
     p = attendre_passage(etiquette)
     criteres = detail(p["id"])
-    lu_txt = f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot"
+    r = httpx.get(f"{PUBLIC}/passages/{p['id']}.json", auth=AUTH, timeout=20).json()
+    sources = ((r.get("serveur") or {}).get("reseau_webrtc") or {}).get("sources") or []
+    udp = ", ".join(f"{s['ip']} ({s['preuve']})" for s in sources) or "rien"
+    lu_txt = f" · UDP vu par notre STUN : {udp}" + (f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot")
     if p["ip"].startswith("51.68.") or not lu:
         noter("passage réel du MCP Camoucat", ECHEC, "INATTENDU (pas par le modem, ou verdict non lu) : "
               + resume(p) + lu_txt)
@@ -275,6 +303,7 @@ def main() -> int:
     sante()
     bases_ip()
     statiques()
+    stun_local()
     historique()
     sans_js = f"recette-sans-js-{marque}"
     ouvert_a: Optional[float] = None

@@ -1,6 +1,6 @@
 # Banc anti-bot : plan en lots (validé par Bastien le 17/12/2026)
 
-> **Avancement** : lots 1 à 4 en ligne le 17/12 (A1 à A6, H1 à H6). Recette : santé du banc au
+> **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6). Recette : santé du banc au
 > vert ; le MCP Camoucat passe pour un humain, 12 critères sur 12, depuis la correction de la
 > géolocalisation (voir « Constats »).
 
