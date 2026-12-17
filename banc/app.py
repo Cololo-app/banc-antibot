@@ -174,6 +174,8 @@ templates.env.filters["court_ua"] = _court_ua
 # Page de test
 # --------------------------------------------------------------------------------------------
 async def page_test(request: Request) -> Response:
+    if request.method == "HEAD":          # sondes de disponibilité : pas de passage
+        return Response(media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
     ip = ip_client(request)
     if limiteur.depasse("passage", ip, config.LIMITE_PASSAGES_MINUTE):
         return PlainTextResponse("Trop de passages depuis cette adresse : réessayez dans une minute.",

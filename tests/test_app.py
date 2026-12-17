@@ -52,6 +52,13 @@ class PageEtMesures(unittest.TestCase):
         self.assertEqual(p["etiquette"], "essai")
         self.assertIn("secure", r.headers["set-cookie"].lower())
 
+    def test_head_n_ouvre_pas_de_passage(self):
+        avant = module_app.base.compter()
+        r = self.client.head("/", headers=par_cloudflare(IP_FREE))
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("set-cookie", r.headers)
+        self.assertEqual(module_app.base.compter(), avant)
+
     def test_mesures_du_navigateur_donnent_le_verdict(self):
         _, ident = self.ouvrir()
         r = self.client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(IP_FREE),
