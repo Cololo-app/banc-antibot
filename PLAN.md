@@ -1,7 +1,16 @@
 # Banc anti-bot : plan en lots (validé par Bastien le 17/12/2026)
 
-> **Avancement** : lot 1 en ligne le 17/12 (A5, A6, H1) ; lot 2 en ligne le 17/12 (A1 à A4).
-> Recette au vert (8 contrôles), MCP Camoucat : « Passe pour un humain », anonymat 6/6.
+> **Avancement** : lots 1, 2 et 3 en ligne le 17/12 (A1 à A6, H1 à H4). Recette : santé du banc
+> au vert ; le MCP Camoucat est repéré par H4 (voir « Constats »).
+
+## Constats (mesurés sur le vrai système)
+
+| Date | Navigateur | Constat |
+|---|---|---|
+| 17/12 | MCP Camoucat (modem Free 1) | Anonymat 6/6 : IP Free Mobile « Wireless », ni proxy ni VPN, Saint-Raphaël, Europe/Paris, horloge à 0,1 s, langues fr-FR et fr cohérentes. |
+| 17/12 | MCP Camoucat | H2 et H3 réussis : Firefox 159 cohérent (moteur réel Gecko, oscpu, pas de Client Hints), aucun mensonge, iframe et Worker identiques à la page. |
+| 17/12 | MCP Camoucat | **H4 en échec : géolocalisation déjà autorisée** sur un site qui ne l'a jamais demandée. Cause : Camoucat règle `permissions.default.geo = 1` quand il simule la position (`camoucore/camoucat/utils.py`, vers la ligne 1990). Correction possible côté MCP : `permissions.default.geo = 0` dans ses préférences Firefox (Camoucat garde le réglage de l'appelant). |
+| 17/12 | Chrome du hub sans fenêtre | Repéré : « HeadlessChrome » dans le User-Agent (H2), Accept-Language `fr-FR,fr` mais `navigator.languages` = `fr-FR` (A4), fenêtre extérieure = page (pas d'onglets ni de barre d'adresse : indice pour le lot 6). Aucun mensonge (H3). |
 
 Une page de test qui dit si un navigateur passe pour un humain derrière nos
 proxys mobiles, sur deux axes :

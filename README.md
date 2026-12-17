@@ -29,7 +29,7 @@ un tiret gris quand la mesure n'a pas pu se faire (ni pour ni contre). Résultat
 anonymat et humanisation. Quand tout est mesuré, la page ajoute la ligne `#verdict-final`
 (attributs `data-statut` = `humain` ou `robot`, et `data-echecs`).
 
-Critères en place (lots 1 et 2) :
+Critères en place (lots 1 à 3) :
 
 | Code | Critère | Comment |
 |---|---|---|
@@ -40,6 +40,9 @@ Critères en place (lots 1 et 2) :
 | A5 | Aucun en-tête de proxy | Via, Forwarded, X-Real-IP… ; X-Forwarded-For autre que celui que pose Cloudflare |
 | A6 | Aucune adresse du hub ni du VPS des sites | IP de la connexion et valeurs des en-têtes, comparées à `BANC_ADRESSES_SURVEILLEES` |
 | H1 | JavaScript, cookies et stockage acceptés | cookie du serveur revenu, cookie JavaScript, localStorage, sessionStorage, IndexedDB ; sans JavaScript au bout de 30 s : échec |
+| H2 | User-Agent cohérent | robot déclaré (curl, HeadlessChrome…) ; en-tête = `navigator.userAgent` ; moteur réel (Gecko, Blink, WebKit, `eval.toString()`) = moteur annoncé ; `platform`, `oscpu`, `vendor`, `productSub` conformes ; Client Hints et Sec-CH-UA présents si et seulement si Chromium, et d'accord avec le User-Agent |
+| H3 | Aucun mensonge détectable | ~30 getters et fonctions sensibles natifs (texte `[native code]`, aussi vu depuis un iframe ; pas de `prototype` ; refus d'un faux objet) ; rien posé sur `navigator` ou `screen` ; iframe vierge et Worker identiques à la page |
+| H4 | Écran, matériel et permissions plausibles | pas d'écran 800×600 ni de fenêtre nulle ; fenêtre ≤ écran ; rapport de pixels, couleurs et cœurs possibles ; tactile cohérent avec l'appareil ; géolocalisation, caméra et micro non pré-autorisés ; notifications cohérentes |
 
 Les règles sont dans `banc/regles.py`, côté serveur : la page envoie des mesures brutes. Les
 verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
@@ -56,6 +59,8 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
   100 requêtes par jour, avis gardé 24 h par IP dans la base). Le service recharge la liste
   Tor toutes les heures et la base DB-IP du mois une fois par jour si besoin.
 - `banc/fuseaux.py` : fuseaux par pays et alias, lus dans `/usr/share/zoneinfo`.
+- `banc/navigateur.py` : décodage du User-Agent (navigateur, moteur, système, appareil, appli,
+  robot) et valeurs attendues par système et par moteur.
 - Les valeurs des en-têtes `Authorization` et `Cookie` sont masquées avant d'être gardées.
 - Derrière cloudflared, l'ordre des en-têtes est perdu (triés par ordre alphabétique) et
   Cloudflare réécrit `accept-encoding` : ces deux indices ne servent pas ici.

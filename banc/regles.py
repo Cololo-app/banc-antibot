@@ -19,8 +19,10 @@ from typing import Any, Callable, Optional
 from . import config
 from .base import maintenant
 from .fuseaux import canonique, decalage_js_attendu, fuseaux_du_pays
+from .navigateur import (OSCPU_FIREFOX, PLATEFORMES, PLATEFORMES_CH, PRODUCT_SUB, VENDORS, decoder,
+                         majeure)
 
-VERSION = 2
+VERSION = 3
 
 REUSSI, ECHEC, NON_MESURE, EN_ATTENTE = "reussi", "echec", "non_mesure", "en_attente"
 AXES = (("anonymat", "Anonymat"), ("humanisation", "Humanisation"))
@@ -318,6 +320,185 @@ def a4_langues(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
     return REUSSI, f"Langues {', '.join(langues)} : identiques à l'en-tête Accept-Language{pays}."
 
 
+# --------------------------------------------------------------------------------------------
+# Lot 3 : User-Agent et identité
+# --------------------------------------------------------------------------------------------
+def _identite(p: dict[str, Any]) -> Optional[dict[str, Any]]:
+    ident = (p.get("signaux") or {}).get("identite")
+    return ident if isinstance(ident, dict) else None
+
+
+def _moteur_reel(m: dict[str, Any]) -> Optional[str]:
+    if m.get("gecko") is True:
+        return "Gecko"
+    if m.get("blink") is True:
+        return "Blink"
+    if m.get("webkit") is True:
+        return "WebKit"
+    return None
+
+
+def _en_tete(p: dict[str, Any], nom: str) -> Optional[str]:
+    return next((v for n, v in p.get("en_tetes") or [] if n.lower() == nom), None)
+
+
+def h2_user_agent(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    ua = p.get("user_agent") or ""
+    d = decoder(ua)
+    problemes = []
+    if d["robot"]:
+        problemes.append(f"le User-Agent annonce un robot ou un navigateur sans affichage ({d['navigateur'] or ua[:40] or 'vide'})")
+    ident = _identite(p)
+    if not ident:
+        if problemes:
+            return ECHEC, _phrase(problemes)
+        return _attente_js(p, quand, "l'identité du navigateur")
+    nav = ident.get("navigateur") or {}
+    moteur = ident.get("moteur") or {}
+    ch = ident.get("client_hints")
+    if nav.get("ua") != ua:
+        problemes.append("le User-Agent de l'en-tête diffère de navigator.userAgent")
+    reel = _moteur_reel(moteur)
+    if d["moteur"] and reel and reel != d["moteur"]:
+        problemes.append(f"moteur réel {reel}, alors que le User-Agent annonce {d['navigateur']} ({d['moteur']})")
+    longueur = moteur.get("eval_longueur")
+    attendue = {"Blink": 33, "Gecko": 37, "WebKit": 37}.get(d["moteur"] or "")
+    if attendue and isinstance(longueur, int) and longueur != attendue:
+        problemes.append(f"eval.toString() fait {longueur} caractères, {attendue} attendus pour {d['moteur']}")
+    plateforme = nav.get("platform")
+    attendues = PLATEFORMES.get(d["systeme"] or "")
+    if attendues and plateforme not in attendues:
+        problemes.append(f"navigator.platform « {plateforme} » incohérent avec {d['systeme']}")
+    if d["moteur"] == "Gecko":
+        oscpu, motif = nav.get("oscpu"), OSCPU_FIREFOX.get(d["systeme"] or "")
+        if oscpu is None:
+            problemes.append("navigator.oscpu absent, alors que Firefox le donne toujours")
+        elif motif and not re.match(motif, str(oscpu)):
+            problemes.append(f"navigator.oscpu « {oscpu} » incohérent avec {d['systeme']}")
+    elif nav.get("oscpu") is not None:
+        problemes.append(f"navigator.oscpu présent (propre à Firefox), alors que le User-Agent annonce {d['navigateur']}")
+    if d["moteur"] in VENDORS and nav.get("vendor") not in VENDORS[d["moteur"]]:
+        problemes.append(f"navigator.vendor « {nav.get('vendor')} » incohérent avec {d['moteur']}")
+    if d["moteur"] in PRODUCT_SUB and nav.get("product_sub") not in (None, PRODUCT_SUB[d["moteur"]]):
+        problemes.append(f"navigator.productSub « {nav.get('product_sub')} » incohérent avec {d['moteur']}")
+    ios = d["systeme"] in ("iOS", "iPadOS")
+    sec_ch = _en_tete(p, "sec-ch-ua")
+    if d["moteur"] == "Blink" and not ios:
+        if not isinstance(ch, dict):
+            problemes.append("pas de Client Hints (navigator.userAgentData), alors que le User-Agent annonce Chromium")
+        else:
+            plateforme_ch = PLATEFORMES_CH.get(d["systeme"] or "")
+            if plateforme_ch and ch.get("plateforme") != plateforme_ch:
+                problemes.append(f"Client Hints : plateforme « {ch.get('plateforme')} » au lieu de « {plateforme_ch} »")
+            if isinstance(ch.get("mobile"), bool) and ch["mobile"] != (d["appareil"] == "mobile"):
+                problemes.append("Client Hints : drapeau mobile contraire au User-Agent")
+            majeures = {majeure(str(m).rsplit(" ", 1)[-1]) for m in ch.get("marques") or []
+                        if re.search(r"Chrom|Edge|Opera", str(m))}
+            if majeure(d["version"]) and majeures and majeure(d["version"]) not in majeures:
+                problemes.append(f"Client Hints : version {sorted(m for m in majeures if m)} au lieu de {majeure(d['version'])}")
+        if sec_ch is None:
+            problemes.append("pas d'en-tête Sec-CH-UA, alors que Chromium l'envoie toujours en HTTPS")
+    else:
+        if isinstance(ch, dict):
+            problemes.append(f"Client Hints présents (propres à Chromium), alors que le User-Agent annonce {d['navigateur']}")
+        if sec_ch is not None:
+            problemes.append(f"en-tête Sec-CH-UA (propre à Chromium), alors que le User-Agent annonce {d['navigateur']}")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    systeme = " ".join(x for x in (d["systeme"], d["version_systeme"]) if x)
+    return REUSSI, (f"{d['navigateur']} {majeure(d['version'])} sur {systeme} : en-tête, JavaScript, moteur réel "
+                    f"({reel}), plateforme ({plateforme}) et Client Hints cohérents.")
+
+
+def h3_mensonges(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    ident = _identite(p)
+    if not ident:
+        return _attente_js(p, quand, "les contrôles de mensonges")
+    controle = ident.get("mensonges")
+    if not isinstance(controle, dict) or "verifies" not in controle:
+        return NON_MESURE, "Le contrôle des mensonges n'a pas pu tourner."
+    problemes = [str(x) for x in controle.get("mensonges") or []]
+    nav = ident.get("navigateur") or {}
+    ecran = ident.get("ecran") or {}
+    fuseau = ((p.get("signaux") or {}).get("geo") or {}).get("fuseau")
+    page = {"ua": nav.get("ua"), "platform": nav.get("platform"), "langues": nav.get("langues"),
+            "coeurs": nav.get("coeurs"), "memoire": nav.get("memoire"), "webdriver": nav.get("webdriver"),
+            "ecran": [ecran.get("largeur"), ecran.get("hauteur")], "fuseau": fuseau}
+    absents = []
+    for nom, contexte, champs in (("iframe", ident.get("iframe"), ("ua", "platform", "langues", "coeurs", "memoire", "webdriver", "ecran", "fuseau")),
+                                  ("Worker", ident.get("worker"), ("ua", "platform", "langues", "coeurs", "memoire", "fuseau"))):
+        if not isinstance(contexte, dict) or contexte.get("erreur"):
+            absents.append(f"{nom} : {contexte.get('erreur') if isinstance(contexte, dict) else 'absent'}")
+            continue
+        for champ in champs:
+            if champ not in contexte or (champ == "fuseau" and page["fuseau"] is None):
+                continue
+            if contexte[champ] != page[champ]:
+                problemes.append(f"{nom} : {champ} différent ({str(contexte[champ])[:40]} au lieu de {str(page[champ])[:40]})")
+    if problemes:
+        reste = f" (+{len(problemes) - 4} autres)" if len(problemes) > 4 else ""
+        return ECHEC, _phrase(problemes[:4])[:-1] + reste + "."
+    contextes = "iframe et Worker identiques à la page" if not absents else "; ".join(absents)
+    return REUSSI, (f"Aucun mensonge : {controle['verifies']} propriétés et fonctions natives vérifiées ; "
+                    f"{contextes}.")
+
+
+def h4_ecran_materiel(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    ident = _identite(p)
+    if not ident:
+        return _attente_js(p, quand, "l'écran et le matériel")
+    e = ident.get("ecran") or {}
+    nav = ident.get("navigateur") or {}
+    perms = ident.get("permissions") or {}
+    appareil = decoder(p.get("user_agent"))["appareil"]
+    nombre = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
+    problemes = []
+    largeur, hauteur = e.get("largeur"), e.get("hauteur")
+    if not (nombre(largeur) and nombre(hauteur)) or not largeur or not hauteur:
+        problemes.append("écran de taille nulle ou illisible")
+    elif (largeur, hauteur) == (800, 600):
+        problemes.append("écran de 800×600, la taille par défaut des navigateurs sans affichage")
+    elif appareil == "bureau" and (largeur < 1024 or hauteur < 600):
+        problemes.append(f"écran de {largeur}×{hauteur}, trop petit pour un ordinateur")
+    ext = e.get("exterieur") or [None, None]
+    inte = e.get("interieur") or [None, None]
+    if all(nombre(x) for x in ext) and (ext[0] == 0 or ext[1] == 0):
+        problemes.append("fenêtre de taille nulle (navigateur sans affichage)")
+    elif all(nombre(x) for x in ext + inte) and (inte[0] > ext[0] + 1 or inte[1] > ext[1] + 1):
+        problemes.append("page plus grande que la fenêtre qui la contient")
+    if nombre(largeur) and all(nombre(x) for x in ext) and largeur and ext[0] > largeur * 1.1 + 20:
+        problemes.append(f"fenêtre de {ext[0]} px de large sur un écran de {largeur} px")
+    dispo = (e.get("largeur_dispo"), e.get("hauteur_dispo"))
+    if all(nombre(x) for x in dispo) and nombre(largeur) and nombre(hauteur) and (dispo[0] > largeur or dispo[1] > hauteur):
+        problemes.append("zone utile plus grande que l'écran")
+    if not nombre(e.get("ratio")) or not 0 < e["ratio"] <= 6:
+        problemes.append(f"rapport de pixels impossible ({e.get('ratio')})")
+    if e.get("profondeur") not in (24, 30, 32, 48):
+        problemes.append(f"profondeur de couleur inhabituelle ({e.get('profondeur')} bits)")
+    coeurs = nav.get("coeurs")
+    if not nombre(coeurs) or not 1 <= coeurs <= 256:
+        problemes.append(f"nombre de cœurs impossible ({coeurs})")
+    points = nav.get("points_tactiles")
+    if appareil in ("mobile", "tablette"):
+        if points == 0:
+            problemes.append("appareil mobile sans écran tactile (maxTouchPoints = 0)")
+        if e.get("pointeur_fin") is True and e.get("pointeur_grossier") is False:
+            problemes.append("appareil mobile piloté par une souris (pointeur fin)")
+    elif appareil == "bureau" and e.get("pointeur_fin") is False and e.get("pointeur_grossier") is True:
+        problemes.append("ordinateur sans souris ni pavé tactile (pointeur grossier seulement)")
+    for nom, lisible in (("geolocation", "géolocalisation"), ("camera", "caméra"), ("microphone", "micro")):
+        if perms.get(nom) == "granted":
+            problemes.append(f"{lisible} déjà autorisée alors que ce site ne l'a jamais demandée")
+    if perms.get("notification") == "denied" and perms.get("notifications") == "prompt":
+        problemes.append("notifications incohérentes (Notification « denied » mais permissions « prompt », "
+                         "défaut connu des navigateurs sans affichage)")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    barre = (" ; pas de barre des tâches" if nombre(hauteur) and dispo[1] == hauteur and appareil == "bureau" else "")
+    return REUSSI, (f"Écran {largeur}×{hauteur} (zone utile {dispo[0]}×{dispo[1]}), fenêtre {ext[0]}×{ext[1]}, "
+                    f"{coeurs} cœurs, {points} point(s) tactile(s), permissions par défaut{barre}.")
+
+
 # Ordre d'affichage dans la boîte de synthèse.
 CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("A1", "anonymat", "IP d'un opérateur mobile", a1_ip_mobile),
@@ -327,6 +508,9 @@ CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("A5", "anonymat", "Aucun en-tête de proxy", a5_en_tetes_proxy),
     ("A6", "anonymat", "Aucune adresse du hub ni du VPS des sites", a6_adresses_surveillees),
     ("H1", "humanisation", "JavaScript, cookies et stockage acceptés", h1_navigateur_actif),
+    ("H2", "humanisation", "User-Agent cohérent", h2_user_agent),
+    ("H3", "humanisation", "Aucun mensonge détectable", h3_mensonges),
+    ("H4", "humanisation", "Écran, matériel et permissions plausibles", h4_ecran_materiel),
 )
 
 

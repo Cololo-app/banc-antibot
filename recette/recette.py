@@ -8,12 +8,14 @@ clients : un client sans JavaScript, le Chrome du hub sans fenêtre, et le MCP C
 un modem Free (connecteur « Navigateur + proxy », appelé sur 127.0.0.1:8110). Chaque lot ajoute
 ses contrôles. Résultat dans var/recette/derniere.json.
 
-Attendus (lots 1 et 2) :
-- client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript), A1 (IP
-  d'hébergeur OVH) et A6 (hub) ;
-- Chrome du hub : H1 et A5 réussis, A1 et A6 en échec (il sort par le hub, chez OVH) ;
-- MCP Camoucat : IP Free Mobile, tous les critères réussis (A1 à A6, H1), la page lue par le bot
-  dit « Passe pour un humain ».
+Attendus (lots 1 à 3) :
+- client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript), H2 (User-Agent
+  de robot), A1 (IP d'hébergeur OVH) et A6 (hub) ;
+- Chrome du hub sans fenêtre : H1, A5 et H3 réussis (un vrai Chrome ne ment pas), A1, A6 et H2
+  (« HeadlessChrome ») en échec ;
+- MCP Camoucat : IP Free Mobile, et le bot lit le verdict dans la page. Son verdict est une
+  mesure, pas la santé du banc : « humain » = OK ; « robot » = À SURVEILLER, avec les critères en
+  échec (à corriger côté MCP ou proxys, pas dans le banc).
 """
 
 from __future__ import annotations
@@ -155,7 +157,7 @@ def verifier_sans_js(etiquette: str, ouvert_a: float) -> None:
     if reste > 0:
         time.sleep(reste)
     p = attendre_passage(etiquette)
-    attendu = p["statut"] == "robot" and {"A1", "A6", "H1"} <= set(p["echecs"])
+    attendu = p["statut"] == "robot" and {"A1", "A6", "H1", "H2"} <= set(p["echecs"])
     noter("client sans JavaScript (hub)", OK if attendu else ECHEC,
           ("repéré comme attendu : " if attendu else "INATTENDU : ") + resume(p))
 
@@ -177,9 +179,11 @@ def chrome_du_hub(etiquette: str) -> None:
 
     texte = asyncio.run(lancer())
     p = attendre_passage(etiquette)
-    attendu = "H1" not in p["echecs"] and "A5" not in p["echecs"] and {"A1", "A6"} <= set(p["echecs"])
+    sains = {"H1", "A5", "H3"}
+    attendu = not (sains & set(p["echecs"])) and {"A1", "A6", "H2"} <= set(p["echecs"])
     noter("Chrome du hub sans fenêtre", OK if attendu else ECHEC,
-          ("attendu (A1 et A6 : il sort par le hub, chez OVH) : " if attendu else "INATTENDU : ") + resume(p)
+          ("attendu (A1 et A6 : il sort par le hub ; H2 : HeadlessChrome ; aucun mensonge) : " if attendu
+           else "INATTENDU : ") + resume(p)
           + f" · page : « {texte[:90]} »")
 
 
@@ -231,13 +235,16 @@ def passage_mcp(etiquette: str) -> None:
     lu = next((morceau.split("\\n")[0] for morceau in texte.split("Verdict final : ")[1:]), None)
     p = attendre_passage(etiquette)
     criteres = detail(p["id"])
-    tous = all(c["statut"] == "reussi" for c in criteres.values())
-    attendu = p["statut"] == "humain" and tous and not p["ip"].startswith("51.68.")
-    a1 = criteres.get("A1", {}).get("detail", "")
-    noter("passage réel du MCP Camoucat", OK if attendu else ECHEC,
-          ("passe pour un humain, tous critères réussis : " if attendu else "INATTENDU : ") + resume(p)
-          + f" · A1 : {a1[:90]}"
-          + (f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot"))
+    lu_txt = f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot"
+    if p["ip"].startswith("51.68.") or not lu:
+        noter("passage réel du MCP Camoucat", ECHEC, "INATTENDU (pas par le modem, ou verdict non lu) : "
+              + resume(p) + lu_txt)
+    elif p["statut"] == "humain":
+        noter("passage réel du MCP Camoucat", OK, "passe pour un humain : " + resume(p) + lu_txt)
+    else:
+        echecs = " ; ".join(f"{code} {criteres[code]['detail'][:110]}" for code in p["echecs"] if code in criteres)
+        noter("passage réel du MCP Camoucat", SURVEILLER, "repéré par le banc (à corriger côté MCP ou proxys) : "
+              + resume(p) + f" · {echecs}" + lu_txt)
 
 
 # ------------------------------------------------------------------------------------------

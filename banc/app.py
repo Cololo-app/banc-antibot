@@ -34,7 +34,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import config, ip as fiches_ip, regles
+from . import config, ip as fiches_ip, navigateur, regles
 from .base import PARIS, Base, maintenant, nouvel_id
 
 log = logging.getLogger("banc")
@@ -255,7 +255,8 @@ async def page_test(request: Request) -> Response:
     log.info("passage %s ouvert : ip=%s étiquette=%s ua=%s", passage["id"], ip, etiquette,
              _court_ua(passage["user_agent"]))
     reponse = templates.TemplateResponse(request, "page.html", {"p": passage, "v": verdicts,
-                                                                 "f": passage["serveur"]["ip_info"]})
+                                                                 "f": passage["serveur"]["ip_info"],
+                                                                 "u": navigateur.decoder(passage["user_agent"])})
     https = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
     reponse.set_cookie(COOKIE, passage["id"], max_age=3600, path="/", secure=https, httponly=True,
                        samesite="lax")

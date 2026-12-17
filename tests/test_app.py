@@ -8,7 +8,7 @@ import unittest
 from starlette.testclient import TestClient
 
 from banc import app as module_app
-from tests.outils import FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, avis, geo_paris
+from tests.outils import FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, UA_FIREFOX, avis, geo_paris, identite_firefox
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -46,10 +46,11 @@ def client_cloudflare(test):
 
 
 def mesures(client, ident, ip=IP_FREE, geo=None):
-    """Envoie les deux groupes comme banc.js : socle, puis geo marqué « fin ». Rend les verdicts."""
-    r = client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(ip),
-                    json={"groupe": "socle", "donnees": SOCLE_OK})
-    assert r.status_code == 200, r.text
+    """Envoie les groupes comme banc.js : socle, identite, puis geo marqué « fin ». Rend les verdicts."""
+    for groupe, donnees in (("socle", SOCLE_OK), ("identite", identite_firefox())):
+        r = client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(ip),
+                        json={"groupe": groupe, "donnees": donnees})
+        assert r.status_code == 200, r.text
     r = client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(ip),
                     json={"groupe": "geo", "donnees": geo or geo_paris(), "fin": True})
     assert r.status_code == 200, r.text
@@ -57,8 +58,9 @@ def mesures(client, ident, ip=IP_FREE, geo=None):
 
 
 def par_cloudflare(ip, **autres):
-    """En-têtes tels que cloudflared les transmet."""
-    return {"CF-Connecting-IP": ip, "X-Forwarded-For": ip, "X-Forwarded-Proto": "https", **autres}
+    """En-têtes tels que cloudflared les transmet, pour un Firefox 159 sous Windows."""
+    return {"CF-Connecting-IP": ip, "X-Forwarded-For": ip, "X-Forwarded-Proto": "https", "User-Agent": UA_FIREFOX,
+            **autres}
 
 
 class PageEtMesures(unittest.TestCase):
@@ -97,7 +99,7 @@ class PageEtMesures(unittest.TestCase):
         _, ident = self.ouvrir()
         v = mesures(self.client, ident)
         self.assertEqual(v["statut"], "humain", v)
-        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 1/1")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 4/4")
         self.assertEqual(v["fiche_ip"]["proxycheck"]["type"], "Wireless")
         self.assertLess(abs(v["fiche_ip"]["horloge_ecart_ms"]), 5000)
         p = module_app.base.lire(ident)

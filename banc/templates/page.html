@@ -38,6 +38,27 @@
     <p class="note">Géolocalisation de l'IP : <a href="https://db-ip.com" rel="noopener">IP Geolocation by DB-IP</a> (licence CC BY 4.0). Type d'IP et listes : proxycheck.io et la liste des sorties Tor, interrogés par le serveur du banc, jamais par votre navigateur.</p>
   </section>
 
+  <section class="bloc" id="navigateur-systeme">
+    <h2>Navigateur et système</h2>
+    <table class="fiche">
+      <tr><th>Navigateur (User-Agent)</th><td>{{ u.navigateur or "inconnu" }}{% if u.version %} {{ u.version }}{% endif %}</td></tr>
+      <tr><th>Moteur (User-Agent)</th><td>{{ u.moteur or "inconnu" }}{% if u.version_moteur %} {{ u.version_moteur }}{% endif %}</td></tr>
+      <tr><th>Moteur réel (JavaScript)</th><td id="id-moteur-reel">pas encore de mesure</td></tr>
+      <tr><th>Système (User-Agent)</th><td>{{ u.systeme or "inconnu" }}{% if u.version_systeme %} {{ u.version_systeme }}{% endif %}</td></tr>
+      <tr><th>Appareil</th><td>{{ {"bureau": "ordinateur", "mobile": "mobile", "tablette": "tablette", "robot": "robot"}.get(u.appareil, "?") }}{% if u.appli %} · navigateur intégré à {{ u.appli }}{% endif %}{% if u.robot %} · le User-Agent annonce un robot{% endif %}</td></tr>
+      <tr><th>User-Agent brut</th><td><code>{{ u.brut or "(absent)" }}</code></td></tr>
+      <tr><th>Propriétés du navigateur</th><td id="id-js">pas encore de mesure</td></tr>
+      <tr><th>Client Hints</th><td id="id-client-hints">pas encore de mesure</td></tr>
+      <tr><th>Écran</th><td id="id-ecran">pas encore de mesure</td></tr>
+      <tr><th>Fenêtre</th><td id="id-fenetre">pas encore de mesure</td></tr>
+      <tr><th>Matériel et réseau</th><td id="id-materiel">pas encore de mesure</td></tr>
+      <tr><th>Permissions</th><td id="id-permissions">pas encore de mesure</td></tr>
+      <tr><th>Mensonges recherchés</th><td id="id-mensonges">pas encore de mesure</td></tr>
+      <tr><th>Iframe et Worker</th><td id="id-contextes">pas encore de mesure</td></tr>
+    </table>
+    <p class="note">Le User-Agent est décodé comme le fait l'outil User-Agent de Proxidize ; le banc vérifie en plus qu'il dit la même chose que le moteur réel, les Client Hints, la plateforme, un iframe vierge et un Worker.</p>
+  </section>
+
   <section class="bloc" id="connexion">
     <h2>Connexion vue par le serveur</h2>
     <table class="fiche">

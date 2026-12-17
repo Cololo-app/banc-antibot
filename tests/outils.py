@@ -47,3 +47,50 @@ def geo_paris(**changes):
          "langue": "fr-FR", "langues": ["fr-FR", "fr"], "intl_locale": "fr-FR", "horloge_ms": _time.time() * 1000}
     g.update(changes)
     return g
+
+
+# --- Identité d'un Firefox 159 honnête sous Windows (lot 3) -------------------------------------
+UA_FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0"
+UA_CHROME = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+             "Chrome/142.0.0.0 Safari/537.36")
+
+
+def identite_firefox(**changes):
+    contexte = {"ua": UA_FIREFOX, "platform": "Win32", "langues": ["fr-FR", "fr"], "coeurs": 12, "memoire": None,
+                "fuseau": "Europe/Paris"}
+    i = {
+        "navigateur": {"ua": UA_FIREFOX, "app_version": "5.0 (Windows)", "platform": "Win32",
+                       "oscpu": "Windows NT 10.0; Win64; x64", "vendor": "", "product_sub": "20100101",
+                       "build_id": "20181001000000", "langues": ["fr-FR", "fr"], "coeurs": 12, "memoire": None,
+                       "points_tactiles": 0, "webdriver": False, "lecteur_pdf": True, "plugins": 5, "types_mime": 2},
+        "moteur": {"eval_longueur": 37, "gecko": True, "blink": False, "webkit": False},
+        "client_hints": None,
+        "ecran": {"largeur": 1536, "hauteur": 864, "largeur_dispo": 1536, "hauteur_dispo": 816, "profondeur": 24,
+                  "profondeur_pixels": 24, "ratio": 1.25, "orientation": "landscape-primary",
+                  "interieur": [1536, 730], "exterieur": [1536, 816], "position": [0, 0],
+                  "pointeur_fin": True, "pointeur_grossier": False, "survol": True},
+        "permissions": {"notification": "default", "geolocation": "prompt", "notifications": "prompt",
+                        "camera": "prompt", "microphone": "prompt"},
+        "mensonges": {"verifies": 30, "mensonges": []},
+        "iframe": dict(contexte, webdriver=False, ecran=[1536, 864]),
+        "worker": dict(contexte, ch_plateforme=None),
+    }
+    for cle, valeur in changes.items():
+        if isinstance(valeur, dict) and isinstance(i.get(cle), dict):
+            i[cle] = {**i[cle], **valeur}
+        else:
+            i[cle] = valeur
+    return i
+
+
+def identite_chrome(**changes):
+    i = identite_firefox()
+    i["navigateur"].update({"ua": UA_CHROME, "app_version": UA_CHROME[8:], "oscpu": None, "vendor": "Google Inc.",
+                            "product_sub": "20030107", "build_id": None, "memoire": 8})
+    i["moteur"] = {"eval_longueur": 33, "gecko": False, "blink": True, "webkit": False}
+    i["client_hints"] = {"marques": ["Google Chrome 142", "Chromium 142", "Not_A Brand 99"], "mobile": False,
+                         "plateforme": "Windows", "version_plateforme": "15.0.0", "architecture": "x86", "bits": "64"}
+    for contexte in ("iframe", "worker"):
+        i[contexte].update({"ua": UA_CHROME, "memoire": 8})
+    i.update(changes)
+    return i

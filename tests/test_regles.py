@@ -7,7 +7,8 @@ from datetime import timedelta
 from banc import regles
 from banc.base import maintenant
 from banc.ip import classer_as
-from tests.outils import FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, avis, geo_paris
+from tests.outils import (FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, UA_CHROME, UA_FIREFOX, avis,
+                          geo_paris, identite_chrome, identite_firefox)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -15,17 +16,17 @@ EN_TETES_FR = [["host", "antibot.naturef.fr"], ["accept-language", "fr-FR,fr;q=0
 
 
 def passage(ip=IP_FREE, en_tetes=None, signaux=None, cookie_retour=True, age_s=1.0, fin=True,
-            fiche=None, avis_ip="defaut", ecart_ms=150):
-    """Par défaut : un abonné Free Mobile à Paris, navigateur complet, mesures terminées."""
+            fiche=None, avis_ip="defaut", ecart_ms=150, ua=UA_FIREFOX):
+    """Par défaut : un abonné Free Mobile à Paris, Firefox honnête, mesures terminées."""
     cree = maintenant() - timedelta(seconds=age_s)
     if signaux is None:
-        signaux = {"socle": SOCLE_OK, "geo": geo_paris()}
+        signaux = {"socle": SOCLE_OK, "identite": identite_firefox(), "geo": geo_paris()}
     serveur = {"cookie_retour": cookie_retour, "ip_info": fiche if fiche is not None else dict(FICHE_FREE, ip=ip),
                "proxycheck": avis() if avis_ip == "defaut" else avis_ip, "horloge_ecart_ms": ecart_ms}
     if fin and signaux:
         serveur["fin_le"] = maintenant().isoformat()
     return {"id": "20261217-120000-abcdef", "cree_le": cree.isoformat(), "maj_le": cree.isoformat(),
-            "ip": ip, "en_tetes": en_tetes if en_tetes is not None else list(EN_TETES_FR),
+            "ip": ip, "user_agent": ua, "en_tetes": en_tetes if en_tetes is not None else list(EN_TETES_FR),
             "serveur": serveur, "signaux": signaux}
 
 
@@ -110,13 +111,13 @@ class A3PaysFuseau(unittest.TestCase):
         self.assertIn("Saint-Raphaël, France", v["detail"])
 
     def test_fuseau_d_un_autre_pays(self):
-        p = passage(signaux={"socle": SOCLE_OK, "geo": geo_paris(fuseau="Europe/Berlin")})
+        p = passage(signaux={"socle": SOCLE_OK, "identite": identite_firefox(), "geo": geo_paris(fuseau="Europe/Berlin")})
         v = critere(p, "A3")
         self.assertEqual(v["statut"], regles.ECHEC)
         self.assertIn("Europe/Berlin", v["detail"])
 
     def test_decalage_incoherent(self):
-        p = passage(signaux={"socle": SOCLE_OK, "geo": geo_paris(decalage_min=300)})
+        p = passage(signaux={"socle": SOCLE_OK, "identite": identite_firefox(), "geo": geo_paris(decalage_min=300)})
         v = critere(p, "A3")
         self.assertEqual(v["statut"], regles.ECHEC)
         self.assertIn("UTC-5 incohérent avec Europe/Paris", v["detail"])
@@ -128,14 +129,14 @@ class A3PaysFuseau(unittest.TestCase):
 
     def test_ip_a_l_etranger(self):
         fiche = dict(FICHE_FREE, pays_code="US", pays="États-Unis")
-        v = critere(passage(fiche=fiche, signaux={"socle": SOCLE_OK, "geo": geo_paris(fuseau="America/New_York")}), "A3")
+        v = critere(passage(fiche=fiche, signaux={"socle": SOCLE_OK, "identite": identite_firefox(), "geo": geo_paris(fuseau="America/New_York")}), "A3")
         self.assertEqual(v["statut"], regles.ECHEC)
         self.assertIn("attendu FR", v["detail"])
 
     def test_alias_de_fuseau(self):
         # Les navigateurs rendent parfois l'ancien nom d'un fuseau : il vaut le nom canonique.
         fiche = dict(FICHE_FREE, pays_code="IN", pays="Inde")
-        p = passage(fiche=fiche, signaux={"socle": SOCLE_OK, "geo": geo_paris(fuseau="Asia/Calcutta", decalage_min=-330)})
+        p = passage(fiche=fiche, signaux={"socle": SOCLE_OK, "identite": identite_firefox(), "geo": geo_paris(fuseau="Asia/Calcutta", decalage_min=-330)})
         self.assertNotIn("fuseau du navigateur", critere(p, "A3")["detail"])
 
     def test_sans_javascript(self):
@@ -155,12 +156,12 @@ class A4Langues(unittest.TestCase):
         self.assertIn("Accept-Language", v["detail"])
 
     def test_langues_vides(self):
-        p = passage(signaux={"socle": SOCLE_OK, "geo": geo_paris(langues=[], langue="")})
+        p = passage(signaux={"socle": SOCLE_OK, "identite": identite_firefox(), "geo": geo_paris(langues=[], langue="")})
         self.assertIn("navigator.languages est vide", critere(p, "A4")["detail"])
 
     def test_langue_etrangere_pour_une_ip_francaise(self):
         p = passage(en_tetes=[["accept-language", "en-US,en;q=0.9"]],
-                    signaux={"socle": SOCLE_OK, "geo": geo_paris(langues=["en-US", "en"], langue="en-US")})
+                    signaux={"socle": SOCLE_OK, "identite": identite_firefox(), "geo": geo_paris(langues=["en-US", "en"], langue="en-US")})
         v = critere(p, "A4")
         self.assertEqual(v["statut"], regles.ECHEC)
         self.assertIn("« en » peu probable", v["detail"])
@@ -231,7 +232,7 @@ class H1NavigateurActif(unittest.TestCase):
 
     def test_stockage_refuse(self):
         socle = dict(SOCLE_OK, local_storage="SecurityError")
-        verdict = critere(passage(signaux={"socle": socle, "geo": geo_paris()}), "H1")
+        verdict = critere(passage(signaux={"socle": socle, "identite": identite_firefox(), "geo": geo_paris()}), "H1")
         self.assertEqual(verdict["statut"], regles.ECHEC)
         self.assertIn("localStorage inutilisable (SecurityError)", verdict["detail"])
 
@@ -241,17 +242,17 @@ class Synthese(unittest.TestCase):
         v = regles.evaluer(passage())
         self.assertEqual(v["statut"], "humain", v["echecs"])
         self.assertEqual(v["libelle"], "Passe pour un humain")
-        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 1/1")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 4/4")
 
     def test_en_cours(self):
         self.assertEqual(regles.evaluer(passage(age_s=1, signaux={}, fin=False))["statut"], "en_cours")
 
     def test_robot_sans_javascript_depuis_le_hub(self):
         v = regles.evaluer(passage(ip=IP_HUB, fiche=FICHE_OVH, avis_ip=avis("Hosting", "hebergeur"),
-                                   age_s=40, signaux={}, fin=False))
+                                   age_s=40, signaux={}, fin=False, ua="python-httpx/0.29.0"))
         self.assertEqual(v["statut"], "robot")
-        self.assertEqual(v["echecs"], ["A1", "A6", "H1"])
-        self.assertIn("2 non mesurés", v["resume_niveaux"])      # A3 et A4 : pas de JavaScript
+        self.assertEqual(v["echecs"], ["A1", "A6", "H1", "H2"])
+        self.assertIn("4 non mesurés", v["resume_niveaux"])      # A3, A4, H3, H4 : pas de JavaScript
 
     def test_regle_en_erreur_ne_casse_pas_la_synthese(self):
         p = passage()
@@ -259,6 +260,123 @@ class Synthese(unittest.TestCase):
         v = regles.evaluer(p)
         self.assertEqual({c["code"]: c["statut"] for c in v["criteres"]}["A5"], regles.NON_MESURE)
         self.assertIn("non mesuré", v["resume_niveaux"])
+
+
+def avec_identite(identite, **kw):
+    return passage(signaux={"socle": SOCLE_OK, "identite": identite, "geo": geo_paris()}, **kw)
+
+
+class H2UserAgent(unittest.TestCase):
+    def test_firefox_honnete(self):
+        v = critere(passage(), "H2")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("Firefox 159 sur Windows 10 ou 11", v["detail"])
+
+    def test_en_tete_different_du_javascript(self):
+        v = critere(passage(ua=UA_FIREFOX.replace("159", "158")), "H2")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("diffère de navigator.userAgent", v["detail"])
+
+    def test_chrome_deguise_en_firefox(self):
+        faux = identite_chrome()
+        faux["navigateur"]["ua"] = UA_FIREFOX
+        v = critere(avec_identite(faux), "H2")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        for indice in ("moteur réel Blink", "eval.toString() fait 33", "oscpu absent", "Client Hints présents"):
+            self.assertIn(indice.lower(), v["detail"].lower())
+
+    def test_chrome_honnete(self):
+        p = avec_identite(identite_chrome(), ua=UA_CHROME,
+                          en_tetes=EN_TETES_FR + [["sec-ch-ua", '"Google Chrome";v="142"'], ["sec-ch-ua-platform", '"Windows"']])
+        v = critere(p, "H2")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+
+    def test_chrome_sans_client_hints(self):
+        p = avec_identite(identite_chrome(client_hints=None), ua=UA_CHROME)
+        v = critere(p, "H2")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("pas de client hints", v["detail"].lower())
+        self.assertIn("pas d'en-tête Sec-CH-UA", v["detail"])
+
+    def test_plateforme_contraire(self):
+        v = critere(avec_identite(identite_firefox(navigateur={"platform": "MacIntel"})), "H2")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("« MacIntel » incohérent avec Windows", v["detail"])
+
+    def test_robot_sans_javascript(self):
+        v = critere(passage(ua="curl/8.12.1", signaux={}, age_s=40, fin=False), "H2")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("robot", v["detail"])
+
+    def test_chrome_sans_affichage(self):
+        ua = UA_CHROME.replace("Chrome/", "HeadlessChrome/")
+        v = critere(passage(ua=ua), "H2")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("Chrome headless", v["detail"])
+
+
+class H3Mensonges(unittest.TestCase):
+    def test_aucun(self):
+        v = critere(passage(), "H3")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("30 propriétés", v["detail"])
+
+    def test_getter_reecrit(self):
+        i = identite_firefox(mensonges={"verifies": 30, "mensonges": ["Navigator.userAgent : code non natif"]})
+        v = critere(avec_identite(i), "H3")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("Navigator.userAgent : code non natif", v["detail"])
+
+    def test_worker_dit_autre_chose(self):
+        i = identite_firefox(worker={"ua": UA_CHROME})
+        v = critere(avec_identite(i), "H3")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("Worker : ua différent", v["detail"])
+
+    def test_iframe_dit_autre_chose(self):
+        i = identite_firefox(iframe={"langues": ["en-US"], "coeurs": 4})
+        v = critere(avec_identite(i), "H3")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("langues différent", v["detail"])
+        self.assertIn("coeurs différent", v["detail"])
+
+    def test_worker_indisponible_ne_fait_pas_echouer(self):
+        i = identite_firefox(worker={"erreur": "pas de réponse du Worker en 2 s"})
+        v = critere(avec_identite(i), "H3")
+        self.assertEqual(v["statut"], regles.REUSSI)
+        self.assertIn("pas de réponse du Worker", v["detail"])
+
+
+class H4EcranMateriel(unittest.TestCase):
+    def test_pc_ordinaire(self):
+        v = critere(passage(), "H4")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+
+    def test_ecran_par_defaut_sans_affichage(self):
+        i = identite_firefox(ecran={"largeur": 800, "hauteur": 600, "largeur_dispo": 800, "hauteur_dispo": 600,
+                                    "interieur": [800, 600], "exterieur": [800, 600]})
+        v = critere(avec_identite(i), "H4")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("800×600", v["detail"])
+
+    def test_fenetre_nulle(self):
+        v = critere(avec_identite(identite_firefox(ecran={"exterieur": [0, 0]})), "H4")
+        self.assertIn("fenêtre de taille nulle", v["detail"].lower())
+
+    def test_geolocalisation_deja_accordee(self):
+        v = critere(avec_identite(identite_firefox(permissions={"geolocation": "granted"})), "H4")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("géolocalisation déjà autorisée", v["detail"].lower())
+
+    def test_notifications_incoherentes(self):
+        i = identite_firefox(permissions={"notification": "denied", "notifications": "prompt"})
+        self.assertIn("notifications incohérentes", critere(avec_identite(i), "H4")["detail"].lower())
+
+    def test_mobile_sans_tactile(self):
+        ua = "Mozilla/5.0 (Android 14; Mobile; rv:159.0) Gecko/159.0 Firefox/159.0"
+        v = critere(avec_identite(identite_firefox(), ua=ua), "H4")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("sans écran tactile", v["detail"])
 
 
 if __name__ == "__main__":
