@@ -1,0 +1,289 @@
+# Banc anti-bot : plan en lots (17/12/2026, à valider par Bastien)
+
+Une page de test qui dit si un navigateur passe pour un humain derrière nos
+proxys mobiles, sur deux axes :
+
+- **anonymat** : rien ne trahit le proxy, le hub ni le VPS des sites ;
+- **humanisation** : un vrai navigateur, cohérent, utilisé comme par quelqu'un.
+
+Premier client : le MCP Camoucat (connecteur « Navigateur + proxy », modem
+Free 1). Rien n'est codé ni installé tant que ce plan n'est pas validé.
+
+## Comment on s'en servira
+
+1. Envoyer le bot : dans Claude, connecteur « Navigateur + proxy », outil
+   `screenshot` (ou `scrape`) sur `https://antibot.naturef.fr/?etiquette=essai1`
+   avec `wait_selector="#verdict-final"`.
+2. Lire la **boîte de synthèse** en haut de la page : une coche verte par
+   critère qui passe, une croix rouge sinon, un tiret gris quand le critère
+   n'a pas pu être mesuré (non compté, avec la raison). Résultat en une ligne :
+   « Passe pour un humain » ou « Repérable comme robot : N critères en échec »
+   suivi de leur liste, plus deux niveaux, anonymat X/Y et humanisation X/Y.
+3. Revoir n'importe quel passage plus tard sur `/passages` (mot de passe) :
+   détail de chaque mesure, et ce qui a changé depuis le passage précédent.
+
+## Ce que j'ai relevé en lisant l'existant (sans rien modifier)
+
+- Le MCP en service est `/home/ubuntu/mcp-camoucat-master-proxy` (service
+  `mcp-camoucat-proxy`). `/home/ubuntu/camoufox-mcp` est l'ancien, arrêté.
+- Il défile avec `window.scrollTo`, par pas de 80 % d'écran, après une seule
+  trajectoire de souris ; ses outils ne savent ni cliquer ni taper sur une
+  page quelconque. La partie « comportement » le mesurera.
+- Sur sa capture Proxidize WebRTC du 17/12 : un seul candidat, en TCP, masqué
+  (`.local`), aucune adresse publique (« couldn't check »).
+- Sur sa capture Proxidize Fingerprint du 17/12 : la permission de
+  géolocalisation est déjà « granted », alors qu'un vrai premier passage
+  répond « prompt » ; le reste a l'air d'un PC Windows (WebGL ANGLE
+  Direct3D11, polices Windows, 1920 × 1080 avec barre des tâches).
+- Le 3proxy du Pi est en mode anonyme (il n'ajoute aucun en-tête), autorise
+  tous les ports publics, et résout les noms avec le DNS réglé dans le
+  dashboard Master Proxy, 8.8.8.8 par défaut : un test DNS verra alors Google,
+  pas les DNS de Free.
+- Camoucat remplace l'adresse annoncée par WebRTC par l'IP du proxy (réglage
+  `webrtc:ipv4`, lu dans son code) : une page qui ne regarde que les
+  candidats WebRTC ne peut pas voir une fuite de l'UDP par le hub.
+- Les modems Free sortent avec une empreinte TCP Windows depuis le 10/12
+  (`Master_proxy/docs/empreinte-tcp.md`).
+- Lire le SYN TCP d'un visiteur sans droits root marche (essai local avec
+  `TCP_SAVE_SYN` : TTL, fenêtre, ordre des options).
+- **Le hub tourne sous Ubuntu 25.04, en fin de vie : ses dépôts de mises à
+  jour, sécurité comprise, sont figés depuis le 19/01/2026** (vérifié). Tout
+  port ouvert à tous expose un système qui ne reçoit plus de correctifs.
+- Ports : 8000 à 8022 pris par le tunnel, **8023 libre**. Dans ufw, 80, 443 et
+  3478 sont fermés.
+
+## Architecture
+
+- Dossier `/home/ubuntu/banc-antibot`, git local (GitHub si tu crées le dépôt).
+- Une appli Python (Starlette et uvicorn) sur `127.0.0.1:8023`, service
+  systemd `banc-antibot`, publiée par le tunnel Cloudflare comme les autres.
+- Base SQLite `var/banc.sqlite` : un « passage » par visite (IP, en-têtes,
+  mesures du navigateur, verdicts), gardé 30 jours. Page en `noindex`.
+- La page envoie des **mesures brutes** ; **les règles qui donnent coche ou
+  croix sont côté serveur** : un seul endroit, testé, versionné, et
+  l'historique se recalcule quand une règle change.
+- Page en HTML et JavaScript simples, sans framework ni étape de construction.
+- Repère `#verdict-final` quand tous les contrôles sont faits, en 12 s au plus
+  (le MCP attend 15 s). La boîte continue de se mettre à jour pendant la
+  visite (comportement), et le passage est complété à la fermeture.
+- IP : bases DB-IP Lite (pays, ville, opérateur, AS ; sans clé, mises à jour
+  chaque mois, licence CC BY 4.0 avec lien affiché ; ce sont celles de
+  Proxidize).
+- Mot de passe de l'historique et clés éventuelles dans `.env`, jamais dans git.
+
+## Les critères de la boîte de synthèse
+
+### Anonymat : le site ne voit qu'un abonné mobile français
+
+| # | Critère | Lot |
+|---|---|---|
+| A1 | IP d'un opérateur mobile (ni hébergeur, ni box fixe) | 2 |
+| A2 | IP absente des listes de proxys, VPN et Tor | 2 |
+| A3 | Pays de l'IP = France ; fuseau, décalage et horloge du navigateur cohérents | 2 |
+| A4 | Langues du navigateur = en-tête Accept-Language, cohérentes avec le pays | 2 |
+| A5 | Aucun en-tête de proxy (Via, X-Forwarded-For, Forwarded…) | 1 |
+| A6 | Aucune adresse du hub ni du VPS des sites, nulle part | 1, 5 |
+| A7 | WebRTC : aucune adresse autre que celle de la connexion (pas de fuite) | 5 |
+| A8 | WebRTC : répond comme chez un abonné (adresse publique = IP mobile) | 5 |
+| A9 | DNS : aucun résolveur du hub ni d'un hébergeur à nous (pas de fuite) | 5 |
+| A10 | DNS : résolveur de l'opérateur, comme chez un abonné | 5 |
+| A11 | SYN TCP = OS annoncé (Windows) | 8 |
+| A12 | Pas de relais détectable (latences) | 8 |
+
+### Humanisation : un vrai navigateur, utilisé par quelqu'un
+
+| # | Critère | Lot |
+|---|---|---|
+| H1 | JavaScript exécuté, cookies et stockage acceptés | 1 |
+| H2 | User-Agent cohérent : en-tête = JavaScript, plateforme, moteur réel = navigateur annoncé, Client Hints présents seulement sur Chrome | 3 |
+| H3 | Aucun mensonge détectable : propriétés natives, mêmes valeurs dans un iframe et un Worker | 3 |
+| H4 | Écran, fenêtre, matériel et permissions plausibles (barre des tâches, bordures, cœurs, tactile, géolocalisation « prompt » au premier passage) | 3 |
+| H5 | Canvas, WebGL et audio lus sans bruit (ni « brouillé » ni « instable ») | 4 |
+| H6 | Polices, carte graphique et voix cohérentes avec l'OS annoncé | 4 |
+| H7 | Aucune trace d'automatisation (webdriver, Selenium, Puppeteer, Playwright, CDP) | 6 |
+| H8 | Aucun indice de navigateur sans affichage (headless, rendu logiciel) | 6 |
+| H9 | Détecteurs libres BotD et fpscanner : « pas un robot » | 6 |
+| H10 | Ressources chargées comme un navigateur (feuille de style, image, police, favicon) | 6 |
+| H11 | TLS d'un navigateur récent (TLS 1.3, échange de clés hybride, HTTP/2) ; JA4 complet avec la sonde directe | 8 |
+| C1 | Page visible et au premier plan | 7 |
+| C2 | Souris : mouvements présents, trajectoire courbe, vitesse variable, sans téléportation | 7 |
+| C3 | Défilement à la molette ou au clavier, pas par script | 7 |
+| C4 | Événements authentiques (`isTrusted`), clics précédés d'un mouvement | 7 |
+| C5 | Frappe au rythme humain (si le bot tape dans le champ d'essai) | 7 |
+| E1 | Cloudflare Turnstile passé sans défi interactif | 9 |
+| E2 | reCAPTCHA v3 : score ≥ 0,7 | 9 |
+
+## Les lots
+
+Un lot n'est « fait » qu'en ligne, avec un vrai passage du MCP lu dans la page
+et dans `/passages`, puis la recette (`recette/recette.py`) au vert. La recette
+passe par le vrai service, l'URL publique et le vrai MCP, et gagne un contrôle
+à chaque lot.
+
+**Lot 1 — Socle visible.** Appli, base, page avec la boîte de synthèse et le
+repère `#verdict-final`, enregistrement des passages, historique `/passages`
+protégé par mot de passe, détail et JSON d'un passage. Premiers critères : H1,
+A5, A6. Tests des règles, recette : service, URL publique, passage `curl`
+(attendu : « sans JavaScript »), passage réel du MCP.
+Accords à ce moment-là : installer le service `banc-antibot` sur le hub
+(127.0.0.1:8023, rien d'ouvert) ; la route Cloudflare Tunnel, dont je te
+prépare les commandes.
+Tu vérifies : (1) tu ouvres la page sur ton PC, la boîte s'affiche avec ses
+trois critères ; (2) tu demandes à Claude une capture de la page par le
+connecteur « Navigateur + proxy » : mêmes critères, vus par le bot ;
+(3) `/passages` montre les deux passages, celui du bot avec son IP Free.
+
+**Lot 2 — IP et géographie** (l'IP checker de Proxidize, avec un verdict en
+plus). IP, ville, région, pays, continent, opérateur, AS ; type mobile, box
+fixe ou hébergeur (DB-IP, liste des AS mobiles français, et l'avis de
+proxycheck.io, sans clé jusqu'à 100 vérifications par jour) ; listes proxy,
+VPN et Tor (liste officielle des sorties Tor) ; fuseau, horloge et langues du
+navigateur comparés au pays. Critères A1 à A4.
+Tu vérifies : bot → coches Free Mobile, France, Europe/Paris ; ton PC → croix
+« box fixe » sur A1 (normal) ; un `curl` depuis le hub → croix « hébergeur OVH ».
+
+**Lot 3 — User-Agent et identité** (le User-Agent de Proxidize, plus la
+détection de mensonges à la manière de CreepJS). Décodage navigateur, moteur,
+OS, appareil ; Client Hints ; langues, écran, matériel, permissions ;
+cohérence entre en-têtes, JavaScript, moteur réel, iframe et Worker ; getters
+natifs. Critères H2 à H4.
+Tu vérifies : bot → Firefox 159, Windows, bureau ; ton navigateur avec une
+extension qui change le User-Agent → croix « mensonge ».
+
+**Lot 4 — Empreinte** (le Fingerprint de Proxidize, mêmes verdicts : lu,
+brouillé, instable, bloqué, absent). Canvas, WebGL et WebGL 2, audio, polices,
+voix, lus deux fois dans des contextes neufs, hash de l'instantané ; cohérence
+de l'OS annoncé avec les polices, la carte graphique et les voix. Critères H5
+et H6.
+Tu vérifies : bot → rien de brouillé ; Brave, ou Firefox avec
+`privacy.resistFingerprinting`, → croix « brouillé ».
+
+**Lot 5 — WebRTC et DNS** (le WebRTC leak de Proxidize, mêmes cas : fuite,
+double pile, réseau local, plage partagée, muet…). STUN publics de Google et
+Cloudflare, journal des candidats, comparaison avec l'IP de la connexion,
+adresse du hub en rouge. DNS : résolveurs vus par ipleak.net, appelé par la
+page (sans clé). Critères A7 à A10.
+Tu vérifies : bot aujourd'hui → coche A7 (pas de fuite) mais croix A8
+« WebRTC muet : l'UDP ne sort pas par le proxy » (attendu tant que Master
+Proxy ne relaie pas l'UDP), coche A9, et probablement une croix A10 (avec
+son réglage par défaut, le 3proxy résout par 8.8.8.8, chez Google, et non par
+les DNS de Free) ; ton PC → coches.
+
+**Lot 6 — Traces d'automatisation.** webdriver, Selenium, Puppeteer,
+Playwright, CDP, headless, rendu logiciel (SwiftShader, llvmpipe), ressources
+réellement chargées, et deux détecteurs libres hébergés chez nous : BotD et
+fpscanner (licence MIT tous les deux ; BotD réglé pour ne rien envoyer à son
+éditeur). Critères H7 à H10.
+Tu vérifies : bot → coches ; la recette lance aussi le Chrome du hub en
+headless brut → croix webdriver et headless.
+
+**Lot 7 — Comportement.** Souris (trajectoire, vitesse, téléportation),
+défilement (molette ou script), clics, frappe dans un champ d'essai
+facultatif, page visible et au premier plan, `isTrusted`. La boîte se met à
+jour pendant la visite. Critères C1 à C5.
+Tu vérifies : bot → ce que fait vraiment le MCP (je m'attends à une croix C3,
+puisqu'il défile avec `window.scrollTo` : à confirmer par la mesure) ; toi à
+la souris → coches.
+
+**Lot 8 — Réseau : TLS, HTTP/2 et TCP** (selon ton choix 2). Sans rien ouvrir :
+ce que Cloudflare voit de la connexion (version TLS, échange de clés, HTTP/2
+ou 3, SNI chiffré ou non) et l'OS déduit du SYN TCP avec la probabilité de
+relais, par incolumitas (service gratuit sans clé). Critères A11, A12, H11.
+Tu vérifies : bot → Windows (empreinte des modems) et TLS récent ; `curl`
+depuis le hub → Linux.
+
+**Lot 9 — Avis extérieurs** (si tu crées les clés). Turnstile : pas de score
+en gratuit, mais on sait s'il a exigé une interaction. reCAPTCHA v3 : score
+sur 4 niveaux (0,1 / 0,3 / 0,7 / 0,9), 10 000 évaluations gratuites par mois ;
+au-delà, Google renvoie un score sans valeur, que la page marquera « non
+mesuré ». Critères E1 et E2.
+Tu vérifies : score reCAPTCHA du bot comparé au tien.
+
+**Lot 10 — Passage automatique** (facultatif, à décider plus tard). Un passage
+du MCP chaque matin, alerte si un critère passe au rouge.
+
+## Les choix qui te reviennent
+
+1. **Adresse publique** : `antibot.naturef.fr` (recommandé), par le tunnel
+   Cloudflare sur le port 8023.
+2. **Mesures TLS, HTTP/2 et TCP (lot 8).** Derrière Cloudflare, notre serveur
+   ne voit ni le TLS ni le TCP du bot. Et aucun des services publics testés
+   (tls.peet.ws, BrowserLeaks, BrowserScan, Scrapfly) ne laisse une autre page
+   lire le JA4 et l'empreinte HTTP/2 qu'il mesure.
+   - (a) Ne rien mesurer.
+   - (b) **Sans rien ouvrir (recommandé pour commencer)** : la trace de
+     Cloudflare et incolumitas, comme décrit au lot 8. Limites : pas de JA4
+     complet ni d'empreinte HTTP/2 ; incolumitas est un service tiers au code
+     fermé, qui lit le dernier SYN vu pour l'IP (ambigu derrière le CGNAT de
+     Free) et dont le modèle de relais a déjà signalé à tort une connexion
+     directe.
+   - (b+) En plus, un **Worker Cloudflare** gratuit sur ton compte : empreinte
+     TLS partielle (suites et extensions) et latence TCP mesurée par
+     Cloudflare, comparée à celle de la page (relais). Tu crées le Worker, ou
+     tu me donnes un jeton Cloudflare limité aux Workers.
+   - (c) Une **sonde directe** `sonde.naturef.fr` : tout, exactement (JA3 et
+     JA4, HTTP/2, SYN TCP, latences), en Python sans rien installer. Il faut un
+     enregistrement DNS A vers 51.68.127.238 sans proxy Cloudflare, le port
+     443/tcp ouvert à tous, et un jeton Cloudflare limité au DNS de naturef.fr
+     pour le certificat. **Déconseillée tant que le hub n'est pas mis à
+     niveau** : ce serait un serveur TLS public sur un OpenSSL sans correctifs
+     depuis janvier. Pas de JA4T ni de JA4H dans tous les cas : leur licence
+     (FoxIO) interdit tout usage monétisé, même indirect, par exemple
+     qualifier des proxys loués par ProxySim ; JA3 et JA4 sont libres.
+3. **DNS (lot 5)** : ipleak.net appelé par la page (recommandé : sans clé,
+   rien à ouvrir) ; ou rien ; ou notre propre serveur DNS (port 53 ouvert et
+   délégation d'une sous-zone : déconseillé, même raison).
+4. **Notre propre serveur STUN (lot 5).** Camoucat remplace l'adresse
+   annoncée par WebRTC par l'IP du proxy : si l'UDP partait un jour
+   directement du hub, les STUN de Google ne le montreraient pas, un STUN à
+   nous si (il voit l'adresse réelle d'où part l'UDP). Aujourd'hui aucun UDP ne sort, donc les
+   STUN publics suffisent pour mesurer. Recommandé : l'ajouter quand Master
+   Proxy relaiera l'UDP (port 3478/udp ouvert à tous ce jour-là, avec ton
+   accord).
+5. **Services à clés (lot 9)** : Turnstile (ton compte Cloudflare, gratuit) et
+   reCAPTCHA v3 (projet Google Cloud, gratuit jusqu'à 10 000 par mois).
+   Recommandé : oui, au lot 9 ; tu crées les clés à ce moment-là.
+6. **Dépôt GitHub** : tu crées `Cololo-app/banc-antibot` (privé) avec une clé
+   de déploiement en écriture, comme pour le MCP, et je pousse à chaque lot
+   (recommandé) ; ou on reste en git local sur le hub.
+
+## Accords à demander au fil des lots
+
+Rien de tout cela n'est fait avant ton accord, au moment du lot concerné :
+
+- lot 1 : installer et démarrer le service systemd `banc-antibot` sur le hub
+  (écoute sur 127.0.0.1:8023 seulement) ; la route Cloudflare Tunnel
+  `antibot.naturef.fr` → 127.0.0.1:8023 (tu lances les commandes) ;
+- lot 8, option (b+) ou (c) : le Worker, ou l'enregistrement DNS, le port
+  443/tcp et le jeton ;
+- lot 5, plus tard : le port 3478/udp ;
+- lot 9 : les clés.
+
+## Ce que je ne touche pas
+
+- `/home/ubuntu/Master_proxy`, les modems (aucune rotation : les passages
+  prennent le modem 1 tel qu'il est), le VPS des sites.
+- Le MCP Camoucat : je le lis et je l'utilise, sans le modifier. Ses constats
+  (défilement par script, pas d'outil pour cliquer et taper, géolocalisation
+  déjà accordée) te sont rapportés.
+- Le relais UDP de WebRTC et le résolveur DNS du 3proxy restent à la session
+  Master Proxy ; la page dira simplement quand ils changent (A8, A10).
+
+## Sources et licences vérifiées le 17/12/2026
+
+- BotD : MIT (`@fingerprintjs/botd` 2.0.0) ; ne voit que les robots basiques.
+- fpscanner : MIT ; webdriver, traces CDP et Playwright, cohérence page,
+  iframe et Worker.
+- CreepJS : code MIT, mais son auteur demande de ne pas en héberger de copie
+  publique et protège le nom ; le MCP le passe déjà sur le site officiel.
+- JA3 et JA4 (client TLS) : BSD-3 ; JA4T, JA4H et les autres JA4+ : licence
+  FoxIO 1.1, usage non monétisé seulement.
+- p0f : base de 2016, ne connaît ni Windows 10/11 ni Linux récent ; non retenu.
+- DB-IP Lite : CC BY 4.0, sans compte. proxycheck.io : 100 requêtes par jour
+  sans clé, pas d'interdiction commerciale. ip-api.com (utilisé par le MCP) :
+  non retenu ici, ses conditions excluent tout usage commercial, et citent
+  nommément la lutte contre la fraude aux commandes en ligne.
+- Turnstile gratuit : pas de score, rappels qui disent si un défi interactif
+  s'est affiché. reCAPTCHA v3 : 10 000 évaluations par mois et par
+  organisation, 4 niveaux de score sans facturation. hCaptcha gratuit : pas de
+  score, non retenu.
