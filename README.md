@@ -29,7 +29,7 @@ un tiret gris quand la mesure n'a pas pu se faire (ni pour ni contre). Résultat
 anonymat et humanisation. Quand tout est mesuré, la page ajoute la ligne `#verdict-final`
 (attributs `data-statut` = `humain` ou `robot`, et `data-echecs`).
 
-Critères en place (lots 1 à 3) :
+Critères en place (lots 1 à 4) :
 
 | Code | Critère | Comment |
 |---|---|---|
@@ -43,6 +43,8 @@ Critères en place (lots 1 à 3) :
 | H2 | User-Agent cohérent | robot déclaré (curl, HeadlessChrome…) ; en-tête = `navigator.userAgent` ; moteur réel (Gecko, Blink, WebKit, `eval.toString()`) = moteur annoncé ; `platform`, `oscpu`, `vendor`, `productSub` conformes ; Client Hints et Sec-CH-UA présents si et seulement si Chromium, et d'accord avec le User-Agent |
 | H3 | Aucun mensonge détectable | ~30 getters et fonctions sensibles natifs (texte `[native code]`, aussi vu depuis un iframe ; pas de `prototype` ; refus d'un faux objet) ; rien posé sur `navigator` ou `screen` ; iframe vierge et Worker identiques à la page |
 | H4 | Écran, matériel et permissions plausibles | pas d'écran 800×600 ni de fenêtre nulle ; fenêtre ≤ écran ; rapport de pixels, couleurs et cœurs possibles ; tactile cohérent avec l'appareil ; géolocalisation, caméra et micro non pré-autorisés ; notifications cohérentes |
+| H5 | Canvas, WebGL et audio lus sans bruit | valeurs connues dessinées puis relues (aplats, signal audio), deux fois : un écart = « brouillé » (même un bruit stable, façon Brave), deux lectures différentes = « instable » ; refus ou absence = échec |
+| H6 | Polices, carte graphique et voix cohérentes | polices propres au système annoncé ; carte graphique possible sur ce système (Direct3D sous Windows), ni logicielle ni virtuelle, accordée au vendeur et identique dans un Worker ; voix Microsoft sous Windows |
 
 Les règles sont dans `banc/regles.py`, côté serveur : la page envoie des mesures brutes. Les
 verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
@@ -52,8 +54,10 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
 - `banc/app.py` : Starlette sur `127.0.0.1:8023`, publié par le tunnel Cloudflare.
   L'IP du visiteur est lue dans `CF-Connecting-IP` (seul cloudflared parle au service).
 - `banc/base.py` : SQLite `var/banc.sqlite`, un passage par visite, gardé `BANC_JOURS` jours.
-- `banc/static/banc.js` : mesures du navigateur, envoi par groupe à
-  `/api/passages/{id}/signaux`, affichage des verdicts.
+- `banc/static/` : modules JavaScript. `banc.js` enchaîne les groupes de `mesures/*.js` (socle,
+  identite, empreinte, geo) et les envoie à `/api/passages/{id}/signaux` ; `affichage.js` montre
+  les verdicts. Servis sous `/static/<version>/`, une version par déploiement : Cloudflare
+  impose sinon un cache de 4 h aux `.js`, et un visiteur mélangerait anciens et nouveaux modules.
 - `banc/ip.py` : fiche de l'IP. DB-IP Lite (`var/geo/`, licence CC BY 4.0, lien affiché sur la
   page) et liste Tor tout de suite ; avis de proxycheck.io en tâche de fond (sans clé :
   100 requêtes par jour, avis gardé 24 h par IP dans la base). Le service recharge la liste
@@ -65,6 +69,12 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
 - Derrière cloudflared, l'ordre des en-têtes est perdu (triés par ordre alphabétique) et
   Cloudflare réécrit `accept-encoding` : ces deux indices ne servent pas ici.
 - Limites : 20 passages et 240 envois par minute et par IP.
+
+## Développer sans toucher au service
+
+Le service lit ses fichiers dans `/home/ubuntu/banc-antibot` : une modification y serait en ligne
+tout de suite. On développe donc dans une copie (`git worktree add ../banc-antibot-dev -b lotN`),
+avec une instance d'essai sur un autre port, puis on fusionne et on redémarre le service.
 
 ## Installation, publication, recette
 

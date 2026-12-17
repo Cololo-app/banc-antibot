@@ -94,3 +94,29 @@ def identite_chrome(**changes):
         i[contexte].update({"ua": UA_CHROME, "memoire": 8})
     i.update(changes)
     return i
+
+
+# --- Empreinte d'un Windows ordinaire (lot 4) ---------------------------------------------------
+POLICES_WINDOWS = ["Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol", "Calibri", "Cambria", "Consolas", "Candara",
+                   "Constantia", "Corbel", "Ebrima", "Gabriola", "Gadugi", "Leelawadee UI", "Malgun Gothic",
+                   "Marlett", "Microsoft Himalaya", "Microsoft Sans Serif", "MS Gothic", "MV Boli", "Nirmala UI",
+                   "SimSun", "Sylfaen", "Webdings", "Yu Gothic", "Bahnschrift"]
+CARTE = "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 (0x00001F82) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+
+
+def empreinte_windows(**changes):
+    e = {
+        "canvas": {"verdict": "lu", "ecarts": 0, "hash": "c" * 64},
+        "webgl": {"verdict": "lu", "ecarts": 0, "hash": "w" * 64, "vendeur": "Google Inc. (NVIDIA)", "carte": CARTE,
+                  "parametres": {"MAX_TEXTURE_SIZE": 16384}, "extensions": 35},
+        "webgl2": {"verdict": "lu", "ecarts": 0, "hash": "x" * 64},
+        "audio": {"verdict": "lu", "ecart": 0, "somme": 35.7383295930922, "frequence": 44100, "hash": "a" * 64},
+        "polices": {"presentes": {"Windows": list(POLICES_WINDOWS), "macOS": [], "Linux": ["DejaVu Sans"],
+                                  "Communes": ["Arial", "Verdana"]}, "testees": 63},
+        "voix": {"nombre": 2, "noms": ["Microsoft Hortense - French (France) (fr-FR)", "Microsoft Julie - French (France) (fr-FR)"]},
+        "carte_worker": {"vendeur": "Google Inc. (NVIDIA)", "carte": CARTE},
+        "instantane": "1234567890abcdef" * 4,
+    }
+    for cle, valeur in changes.items():
+        e[cle] = {**e[cle], **valeur} if isinstance(valeur, dict) and isinstance(e.get(cle), dict) else valeur
+    return e

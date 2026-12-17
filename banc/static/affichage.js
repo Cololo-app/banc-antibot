@@ -156,3 +156,39 @@ export function afficherIdentite(d) {
     `${texte(c.coeurs)} cœurs, ${texte(c.langues)}, ${texte(c.fuseau)}`);
   remplir("id-contextes", `iframe : ${ctx(d.iframe)} · Worker : ${ctx(d.worker)}`);
 }
+
+const VERDICTS_EMPREINTE = {
+  lu: "lu, deux fois à l'identique", brouille: "BROUILLÉ (un bruit a été ajouté)",
+  instable: "INSTABLE (deux lectures différentes)", bloque: "BLOQUÉ par le navigateur", absent: "ABSENT",
+};
+
+export function afficherEmpreinte(e) {
+  const verdict = (v) => (v ? VERDICTS_EMPREINTE[v.verdict] || texte(v.verdict) : "(absent)");
+  const court = (h) => (h ? ` · empreinte ${String(h).slice(0, 16)}` : "");
+  const p = e.polices || {};
+  const presentes = p.presentes || {};
+  const nbPolices = Object.values(presentes).reduce((n, l) => n + l.length, 0);
+  const vecteurs = [e.canvas, e.webgl, e.audio].filter((v) => v && v.verdict === "lu").length
+    + (nbPolices > 0 ? 1 : 0) + (e.voix && e.voix.nombre > 0 ? 1 : 0);
+  const alteres = [e.canvas, e.webgl, e.webgl2, e.audio].filter((v) => v && ["brouille", "instable", "bloque"].includes(v.verdict)).length;
+  remplir("emp-resume", `${vecteurs} vecteurs sur 5 lus (canvas, WebGL, audio, polices, voix) · ${alteres} altéré(s) ou bloqué(s)`);
+  remplir("emp-canvas", `${verdict(e.canvas)}${court(e.canvas && e.canvas.hash)}`);
+  const g = e.webgl || {};
+  remplir("emp-webgl", `${verdict(g)}${court(g.hash)}`);
+  remplir("emp-carte", `${texte(g.carte)} · ${texte(g.vendeur)}`);
+  const w = e.carte_worker || {};
+  remplir("emp-worker", w.erreur ? w.erreur : w.absente ? "WebGL absent dans le Worker"
+    : w.carte === g.carte && w.vendeur === g.vendeur ? "identique à la page" : `DIFFÉRENTE : ${texte(w.carte)}`);
+  const g2 = e.webgl2 || {};
+  const pr = g2.parametres || g.parametres || {};
+  remplir("emp-webgl2", `${verdict(g2)}${court(g2.hash)} · texture max ${texte(pr.MAX_TEXTURE_SIZE)} · ` +
+    `${texte(g2.extensions ?? g.extensions)} extensions · ${texte(pr.VERSION)}`);
+  const a = e.audio || {};
+  remplir("emp-audio", `${verdict(a)}${a.somme ? ` · valeur ${a.somme}` : ""} · ${texte(a.frequence)} Hz`);
+  const parOS = Object.entries(presentes).map(([os, l]) => `${os} ${l.length}`).join(", ");
+  remplir("emp-polices", `${nbPolices} présentes sur ${texte(p.testees)} testées (${parOS || "aucune"}) : ` +
+    `${Object.values(presentes).flat().slice(0, 40).join(", ")}`);
+  const v = e.voix || {};
+  remplir("emp-voix", v.absente ? "API absente" : `${texte(v.nombre)} voix${v.nombre ? ` : ${(v.noms || []).slice(0, 8).join(", ")}` : ""}`);
+  remplir("emp-instantane", texte(e.instantane));
+}

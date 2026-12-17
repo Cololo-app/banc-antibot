@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Banc anti-bot · anonymat et humanisation</title>
-<link rel="icon" href="/static/favicon.svg?v={{ v_statique }}" type="image/svg+xml">
-<link rel="stylesheet" href="/static/banc.css?v={{ v_statique }}">
-<script type="module" src="/static/banc.js?v={{ v_statique }}"></script>
+<link rel="icon" href="/static/{{ v_statique }}/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/{{ v_statique }}/banc.css">
+<script type="module" src="/static/{{ v_statique }}/banc.js"></script>
 </head>
 <body data-passage="{{ p.id }}">
 <header class="entete">
@@ -57,6 +57,23 @@
       <tr><th>Iframe et Worker</th><td id="id-contextes">pas encore de mesure</td></tr>
     </table>
     <p class="note">Le User-Agent est décodé comme le fait l'outil User-Agent de Proxidize ; le banc vérifie en plus qu'il dit la même chose que le moteur réel, les Client Hints, la plateforme, un iframe vierge et un Worker.</p>
+  </section>
+
+  <section class="bloc" id="empreinte">
+    <h2>Empreinte</h2>
+    <table class="fiche">
+      <tr><th>Résumé</th><td id="emp-resume">pas encore de mesure</td></tr>
+      <tr><th>Canvas</th><td id="emp-canvas">pas encore de mesure</td></tr>
+      <tr><th>WebGL</th><td id="emp-webgl">pas encore de mesure</td></tr>
+      <tr><th>Carte graphique</th><td id="emp-carte">pas encore de mesure</td></tr>
+      <tr><th>Carte vue d'un Worker</th><td id="emp-worker">pas encore de mesure</td></tr>
+      <tr><th>WebGL 2 et limites</th><td id="emp-webgl2">pas encore de mesure</td></tr>
+      <tr><th>Audio</th><td id="emp-audio">pas encore de mesure</td></tr>
+      <tr><th>Polices</th><td id="emp-polices">pas encore de mesure</td></tr>
+      <tr><th>Voix de synthèse</th><td id="emp-voix">pas encore de mesure</td></tr>
+      <tr><th>Empreinte de l'instantané</th><td><code id="emp-instantane">pas encore de mesure</code></td></tr>
+    </table>
+    <p class="note">Comme l'outil Fingerprint de Proxidize : canvas, WebGL et audio rendent des valeurs connues qui sont ensuite relues, deux fois chacune. Un écart veut dire qu'un bruit a été ajouté pour masquer l'empreinte, ce qu'aucun navigateur ordinaire ne fait. L'empreinte de l'instantané change quand l'identité du navigateur change.</p>
   </section>
 
   <section class="bloc" id="connexion">

@@ -8,7 +8,7 @@ import unittest
 from starlette.testclient import TestClient
 
 from banc import app as module_app
-from tests.outils import FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, UA_FIREFOX, avis, geo_paris, identite_firefox
+from tests.outils import FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, UA_FIREFOX, avis, empreinte_windows, geo_paris, identite_firefox
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -47,7 +47,7 @@ def client_cloudflare(test):
 
 def mesures(client, ident, ip=IP_FREE, geo=None):
     """Envoie les groupes comme banc.js : socle, identite, puis geo marqué « fin ». Rend les verdicts."""
-    for groupe, donnees in (("socle", SOCLE_OK), ("identite", identite_firefox())):
+    for groupe, donnees in (("socle", SOCLE_OK), ("identite", identite_firefox()), ("empreinte", empreinte_windows())):
         r = client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(ip),
                         json={"groupe": groupe, "donnees": donnees})
         assert r.status_code == 200, r.text
@@ -99,7 +99,7 @@ class PageEtMesures(unittest.TestCase):
         _, ident = self.ouvrir()
         v = mesures(self.client, ident)
         self.assertEqual(v["statut"], "humain", v)
-        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 4/4")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 6/6")
         self.assertEqual(v["fiche_ip"]["proxycheck"]["type"], "Wireless")
         self.assertLess(abs(v["fiche_ip"]["horloge_ecart_ms"]), 5000)
         p = module_app.base.lire(ident)
@@ -212,7 +212,13 @@ class Historique(unittest.TestCase):
         self.assertTrue(sante["ok"])
         self.assertIn("bases", sante)
         self.assertIn("Disallow: /", self.client.get("/robots.txt").text)
-        self.assertEqual(self.client.get("/static/banc.js").status_code, 200)
+        version = module_app.VERSION_STATIQUE
+        for chemin in (f"/static/{version}/banc.js", f"/static/{version}/mesures/identite.js"):
+            r = self.client.get(chemin)
+            self.assertEqual(r.status_code, 200, chemin)
+            self.assertIn("immutable", r.headers["cache-control"])
+        self.assertEqual(self.client.get("/static/banc.js").headers["cache-control"], "no-cache")
+        self.assertIn(f"/static/{version}/banc.js", self.client.get("/", headers=par_cloudflare(IP_FREE)).text)
 
 
 if __name__ == "__main__":

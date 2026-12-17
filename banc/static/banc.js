@@ -4,7 +4,10 @@
  * envoyer les mesures brutes par groupe, et réafficher la boîte de synthèse avec les verdicts
  * reçus. Quand le verdict est définitif, elle ajoute #verdict-final (pour wait_selector).
  */
-import { afficherFicheIP, afficherFinal, afficherIdentite, afficherMesuresSocle, afficherVerdicts } from "./affichage.js";
+import {
+  afficherEmpreinte, afficherFicheIP, afficherFinal, afficherIdentite, afficherMesuresSocle, afficherVerdicts,
+} from "./affichage.js";
+import { mesurerEmpreinte } from "./mesures/empreinte.js";
 import { mesurerGeo } from "./mesures/geo.js";
 import { mesurerIdentite } from "./mesures/identite.js";
 import { mesurerSocle } from "./mesures/socle.js";
@@ -36,6 +39,10 @@ async function principal() {
     const identite = await mesurerIdentite();
     try { afficherIdentite(identite); } catch (e) { /* l'affichage ne doit pas bloquer l'envoi */ }
     v = await envoyer("identite", identite);
+    afficherVerdicts(v);
+    const empreinte = await mesurerEmpreinte();
+    try { afficherEmpreinte(empreinte); } catch (e) { /* idem */ }
+    v = await envoyer("empreinte", empreinte);
     afficherVerdicts(v);
     const geo = mesurerGeo();
     v = await envoyer("geo", geo, true);

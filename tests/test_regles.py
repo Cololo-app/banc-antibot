@@ -8,7 +8,7 @@ from banc import regles
 from banc.base import maintenant
 from banc.ip import classer_as
 from tests.outils import (FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, UA_CHROME, UA_FIREFOX, avis,
-                          geo_paris, identite_chrome, identite_firefox)
+                          empreinte_windows, geo_paris, identite_chrome, identite_firefox)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -20,7 +20,8 @@ def passage(ip=IP_FREE, en_tetes=None, signaux=None, cookie_retour=True, age_s=1
     """Par défaut : un abonné Free Mobile à Paris, Firefox honnête, mesures terminées."""
     cree = maintenant() - timedelta(seconds=age_s)
     if signaux is None:
-        signaux = {"socle": SOCLE_OK, "identite": identite_firefox(), "geo": geo_paris()}
+        signaux = {"socle": SOCLE_OK, "identite": identite_firefox(), "empreinte": empreinte_windows(),
+                   "geo": geo_paris()}
     serveur = {"cookie_retour": cookie_retour, "ip_info": fiche if fiche is not None else dict(FICHE_FREE, ip=ip),
                "proxycheck": avis() if avis_ip == "defaut" else avis_ip, "horloge_ecart_ms": ecart_ms}
     if fin and signaux:
@@ -242,7 +243,7 @@ class Synthese(unittest.TestCase):
         v = regles.evaluer(passage())
         self.assertEqual(v["statut"], "humain", v["echecs"])
         self.assertEqual(v["libelle"], "Passe pour un humain")
-        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 4/4")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 6/6")
 
     def test_en_cours(self):
         self.assertEqual(regles.evaluer(passage(age_s=1, signaux={}, fin=False))["statut"], "en_cours")
@@ -252,7 +253,7 @@ class Synthese(unittest.TestCase):
                                    age_s=40, signaux={}, fin=False, ua="python-httpx/0.29.0"))
         self.assertEqual(v["statut"], "robot")
         self.assertEqual(v["echecs"], ["A1", "A6", "H1", "H2"])
-        self.assertIn("4 non mesurés", v["resume_niveaux"])      # A3, A4, H3, H4 : pas de JavaScript
+        self.assertIn("6 non mesurés", v["resume_niveaux"])      # A3, A4, H3 à H6 : pas de JavaScript
 
     def test_regle_en_erreur_ne_casse_pas_la_synthese(self):
         p = passage()
@@ -377,6 +378,80 @@ class H4EcranMateriel(unittest.TestCase):
         v = critere(avec_identite(identite_firefox(), ua=ua), "H4")
         self.assertEqual(v["statut"], regles.ECHEC)
         self.assertIn("sans écran tactile", v["detail"])
+
+
+def avec_empreinte(**changes):
+    return passage(signaux={"socle": SOCLE_OK, "identite": identite_firefox(),
+                            "empreinte": empreinte_windows(**changes), "geo": geo_paris()})
+
+
+class H5EmpreinteLisible(unittest.TestCase):
+    def test_lue_sans_bruit(self):
+        v = critere(passage(), "H5")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+
+    def test_canvas_brouille(self):
+        v = critere(avec_empreinte(canvas={"verdict": "brouille", "ecarts": 12}), "H5")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("Canvas brouillé", v["detail"])
+
+    def test_audio_instable_et_webgl_absent(self):
+        v = critere(avec_empreinte(audio={"verdict": "instable"}, webgl={"verdict": "absent"}), "H5")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("Audio instable", v["detail"])
+        self.assertIn("WebGL absent", v["detail"])
+
+    def test_webgl2_absent_ne_compte_pas_mais_brouille_oui(self):
+        self.assertEqual(critere(avec_empreinte(webgl2={"verdict": "absent"}), "H5")["statut"], regles.REUSSI)
+        v = critere(avec_empreinte(webgl2={"verdict": "brouille"}), "H5")
+        self.assertIn("WebGL 2 brouillé", v["detail"])
+
+
+class H6Systeme(unittest.TestCase):
+    def test_windows_coherent(self):
+        v = critere(passage(), "H6")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("25 polices Windows sur 25", v["detail"])
+        self.assertIn("2 voix Microsoft", v["detail"])
+
+    def test_carte_logicielle(self):
+        carte = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+        v = critere(avec_empreinte(webgl={"carte": carte, "vendeur": "Google Inc. (Google)"},
+                                   carte_worker={"carte": carte, "vendeur": "Google Inc. (Google)"}), "H6")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("SwiftShader", v["detail"])
+
+    def test_mesa_sur_un_windows_annonce(self):
+        carte = "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)"
+        v = critere(avec_empreinte(webgl={"carte": carte, "vendeur": "Google Inc. (Intel)"},
+                                   carte_worker={"carte": carte, "vendeur": "Google Inc. (Intel)"}), "H6")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("sans Direct3D", v["detail"])
+
+    def test_polices_de_linux_sur_un_windows_annonce(self):
+        v = critere(avec_empreinte(polices={"presentes": {"Windows": [], "Linux": ["Ubuntu", "Nimbus Sans"]}}), "H6")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("presque aucune police de windows", v["detail"].lower())
+
+    def test_libreoffice_installe_des_polices_libres(self):
+        polices = {"presentes": {"Windows": empreinte_windows()["polices"]["presentes"]["Windows"],
+                                 "Linux": ["Liberation Sans", "DejaVu Sans", "DejaVu Serif"]}}
+        self.assertEqual(critere(avec_empreinte(polices=polices), "H6")["statut"], regles.REUSSI)
+
+    def test_voix_absentes_ou_etrangeres(self):
+        v = critere(avec_empreinte(voix={"nombre": 0, "noms": []}), "H6")
+        self.assertIn("aucune voix de synthèse", v["detail"].lower())
+        v = critere(avec_empreinte(voix={"nombre": 1, "noms": ["eSpeak French (fr-FR)"]}), "H6")
+        self.assertIn("aucune voix de microsoft", v["detail"].lower())
+
+    def test_worker_voit_une_autre_carte(self):
+        v = critere(avec_empreinte(carte_worker={"carte": "Mesa llvmpipe", "vendeur": "Mesa"}), "H6")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("différente dans un Worker", v["detail"])
+
+    def test_vendeur_contredit(self):
+        v = critere(avec_empreinte(webgl={"vendeur": "Google Inc. (AMD)"}, carte_worker={"vendeur": "Google Inc. (AMD)"}), "H6")
+        self.assertIn("contredit", v["detail"])
 
 
 if __name__ == "__main__":

@@ -8,11 +8,12 @@ clients : un client sans JavaScript, le Chrome du hub sans fenêtre, et le MCP C
 un modem Free (connecteur « Navigateur + proxy », appelé sur 127.0.0.1:8110). Chaque lot ajoute
 ses contrôles. Résultat dans var/recette/derniere.json.
 
-Attendus (lots 1 à 3) :
+Attendus (lots 1 à 4) :
 - client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript), H2 (User-Agent
   de robot), A1 (IP d'hébergeur OVH) et A6 (hub) ;
-- Chrome du hub sans fenêtre : H1, A5 et H3 réussis (un vrai Chrome ne ment pas), A1, A6 et H2
-  (« HeadlessChrome ») en échec ;
+- Chrome du hub sans fenêtre : H1, A5, H3 et H5 réussis (un vrai Chrome ne ment pas et n'ajoute
+  pas de bruit), A1, A6, H2 (« HeadlessChrome ») et H6 (carte graphique logicielle SwiftShader)
+  en échec ;
 - MCP Camoucat : IP Free Mobile, et le bot lit le verdict dans la page. Son verdict est une
   mesure, pas la santé du banc : « humain » = OK ; « robot » = À SURVEILLER, avec les critères en
   échec (à corriger côté MCP ou proxys, pas dans le banc).
@@ -137,6 +138,17 @@ def detail(ident: str) -> dict[str, Any]:
     return {c["code"]: c for c in r.json()["verdicts"]["criteres"]}
 
 
+@controle("fichiers statiques versionnés")
+def statiques() -> None:
+    version = httpx.get(f"{PUBLIC}/sante", timeout=20).json()["statique"]
+    r = httpx.get(f"{PUBLIC}/static/{version}/mesures/empreinte.js", timeout=20)
+    page = httpx.get(f"{PUBLIC}/?etiquette=recette-statiques", timeout=20).text
+    ok = r.status_code == 200 and "mesurerEmpreinte" in r.text and f"/static/{version}/banc.js" in page
+    noter("fichiers statiques versionnés", OK if ok else ECHEC,
+          f"/static/{version}/ : HTTP {r.status_code}, {len(r.text)} octets ; la page charge cette version : "
+          f"{'oui' if f'/static/{version}/banc.js' in page else 'NON'}")
+
+
 @controle("historique protégé")
 def historique() -> None:
     sans = httpx.get(f"{PUBLIC}/passages/", timeout=20).status_code
@@ -179,10 +191,10 @@ def chrome_du_hub(etiquette: str) -> None:
 
     texte = asyncio.run(lancer())
     p = attendre_passage(etiquette)
-    sains = {"H1", "A5", "H3"}
-    attendu = not (sains & set(p["echecs"])) and {"A1", "A6", "H2"} <= set(p["echecs"])
+    sains = {"H1", "A5", "H3", "H5"}
+    attendu = not (sains & set(p["echecs"])) and {"A1", "A6", "H2", "H6"} <= set(p["echecs"])
     noter("Chrome du hub sans fenêtre", OK if attendu else ECHEC,
-          ("attendu (A1 et A6 : il sort par le hub ; H2 : HeadlessChrome ; aucun mensonge) : " if attendu
+          ("attendu (A1, A6 : il sort par le hub ; H2 : HeadlessChrome ; H6 : carte logicielle) : " if attendu
            else "INATTENDU : ") + resume(p)
           + f" · page : « {texte[:90]} »")
 
@@ -262,6 +274,7 @@ def main() -> int:
     service()
     sante()
     bases_ip()
+    statiques()
     historique()
     sans_js = f"recette-sans-js-{marque}"
     ouvert_a: Optional[float] = None

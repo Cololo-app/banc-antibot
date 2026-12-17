@@ -22,7 +22,7 @@ from .fuseaux import canonique, decalage_js_attendu, fuseaux_du_pays
 from .navigateur import (OSCPU_FIREFOX, PLATEFORMES, PLATEFORMES_CH, PRODUCT_SUB, VENDORS, decoder,
                          majeure)
 
-VERSION = 3
+VERSION = 4
 
 REUSSI, ECHEC, NON_MESURE, EN_ATTENTE = "reussi", "echec", "non_mesure", "en_attente"
 AXES = (("anonymat", "Anonymat"), ("humanisation", "Humanisation"))
@@ -499,6 +499,111 @@ def h4_ecran_materiel(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
                     f"{coeurs} cœurs, {points} point(s) tactile(s), permissions par défaut{barre}.")
 
 
+# --------------------------------------------------------------------------------------------
+# Lot 4 : empreinte
+# --------------------------------------------------------------------------------------------
+VERDICTS_EMPREINTE = {
+    "brouille": "brouillé : les valeurs relues ne sont pas celles qui ont été dessinées (bruit ajouté)",
+    "instable": "instable : deux lectures identiques donnent des résultats différents",
+    "bloque": "bloqué par le navigateur",
+    "absent": "absent",
+}
+MOTIF_CARTE_LOGICIELLE = re.compile(
+    r"SwiftShader|llvmpipe|softpipe|Basic Render|OffScreen|VMware|VirtualBox|Parallels|virtio|Bochs", re.I)
+POLICES_MAC_FORTES = {"Menlo", "Monaco", "Geneva", "PingFang SC", "Apple Color Emoji", "Hiragino Sans",
+                      "Lucida Grande", "Skia", "Zapfino"}
+
+
+def _empreinte(p: dict[str, Any]) -> Optional[dict[str, Any]]:
+    e = (p.get("signaux") or {}).get("empreinte")
+    return e if isinstance(e, dict) else None
+
+
+def h5_empreinte_lisible(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    e = _empreinte(p)
+    if not e:
+        return _attente_js(p, quand, "l'empreinte (canvas, WebGL, audio)")
+    problemes = []
+    for nom, cle in (("Canvas", "canvas"), ("WebGL", "webgl"), ("Audio", "audio")):
+        v = e.get(cle) if isinstance(e.get(cle), dict) else {}
+        verdict = v.get("verdict", "absent")
+        if verdict != "lu":
+            problemes.append(f"{nom} {VERDICTS_EMPREINTE.get(verdict, verdict)}"
+                             + (f" ({v['erreur']})" if v.get("erreur") else ""))
+    # WebGL 2 : son absence ne compte pas, mais un bruit ou un blocage oui.
+    v2 = e.get("webgl2") if isinstance(e.get("webgl2"), dict) else {}
+    if v2.get("verdict") in ("brouille", "instable"):
+        problemes.append(f"WebGL 2 {VERDICTS_EMPREINTE[v2['verdict']]}")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    return REUSSI, ("Canvas, WebGL et audio rendent exactement les valeurs dessinées, deux fois de suite "
+                    f"(empreinte {str(e.get('instantane') or '?')[:12]}).")
+
+
+def h6_systeme(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    e = _empreinte(p)
+    if not e:
+        return _attente_js(p, quand, "les polices, la carte graphique et les voix")
+    d = decoder(p.get("user_agent"))
+    systeme = d["systeme"]
+    problemes, details = [], []
+
+    presentes = (e.get("polices") or {}).get("presentes") or {}
+    nombre = {os: len(liste) for os, liste in presentes.items()}
+    if systeme == "Windows":
+        details.append(f"{nombre.get('Windows', 0)} polices Windows sur 25")
+        if nombre.get("Windows", 0) < 5:
+            problemes.append(f"presque aucune police de Windows ({nombre.get('Windows', 0)} sur 25 : "
+                             f"{', '.join(presentes.get('Windows', [])) or 'aucune'})")
+        if len(POLICES_MAC_FORTES & set(presentes.get("macOS", []))) >= 3:
+            problemes.append("polices propres à macOS sur un Windows annoncé")
+    elif systeme == "macOS":
+        details.append(f"{nombre.get('macOS', 0)} polices macOS sur 15")
+        if nombre.get("macOS", 0) < 5:
+            problemes.append(f"presque aucune police de macOS ({nombre.get('macOS', 0)} sur 15)")
+        if nombre.get("Windows", 0) >= 10:
+            problemes.append("polices propres à Windows sur un macOS annoncé")
+    elif systeme == "Linux" and nombre.get("Windows", 0) >= 10:
+        problemes.append("polices propres à Windows sur un Linux annoncé")
+
+    g = e.get("webgl") if isinstance(e.get("webgl"), dict) else {}
+    carte, vendeur = str(g.get("carte") or ""), str(g.get("vendeur") or "")
+    if carte:
+        details.append(carte[:70])
+        if MOTIF_CARTE_LOGICIELLE.search(carte):
+            problemes.append(f"carte graphique logicielle ou virtuelle ({carte[:80]})")
+        elif systeme == "Windows" and not re.search(r"Direct3D|D3D", carte):
+            problemes.append(f"carte graphique « {carte[:60]} » sans Direct3D, sur un Windows annoncé")
+        elif systeme in ("macOS", "iOS", "iPadOS") and re.search(r"Direct3D|Mesa", carte):
+            problemes.append(f"carte graphique « {carte[:60]} » impossible sur {systeme}")
+        elif systeme in ("Linux", "Android", "ChromeOS") and re.search(r"Direct3D|Metal", carte):
+            problemes.append(f"carte graphique « {carte[:60]} » impossible sur {systeme}")
+        marque = re.search(r"\(([^()]+)\)", vendeur)
+        if marque and "ANGLE" in carte and marque.group(1).split()[0].lower() not in carte.lower():
+            problemes.append(f"vendeur « {vendeur} » contredit par la carte « {carte[:50]} »")
+        w = e.get("carte_worker") if isinstance(e.get("carte_worker"), dict) else {}
+        if w.get("carte") and (w["carte"] != g.get("carte") or w.get("vendeur") != g.get("vendeur")):
+            problemes.append(f"carte graphique différente dans un Worker ({str(w['carte'])[:60]})")
+
+    voix = e.get("voix") if isinstance(e.get("voix"), dict) else {}
+    noms = [str(n) for n in voix.get("noms") or []]
+    if systeme in ("Windows", "macOS"):
+        if not voix.get("nombre"):
+            problemes.append(f"aucune voix de synthèse, alors que {systeme} en a toujours")
+        elif systeme == "Windows" and not any(n.startswith("Microsoft") for n in noms):
+            problemes.append(f"aucune voix de Microsoft parmi {len(noms)} ({', '.join(noms[:2])}…)")
+        elif systeme == "Windows":
+            details.append(f"{sum(n.startswith('Microsoft') for n in noms)} voix Microsoft")
+    if systeme in ("macOS", "Linux") and any(n.startswith("Microsoft") for n in noms):
+        problemes.append(f"voix de Microsoft sur un {systeme} annoncé")
+
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    if systeme not in ("Windows", "macOS", "Linux"):
+        return REUSSI, f"Carte graphique plausible pour {systeme or 'ce système'} : {carte[:70] or 'non lue'}."
+    return REUSSI, f"Cohérent avec {systeme} : {' ; '.join(details) or 'polices et voix'}."
+
+
 # Ordre d'affichage dans la boîte de synthèse.
 CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("A1", "anonymat", "IP d'un opérateur mobile", a1_ip_mobile),
@@ -511,6 +616,8 @@ CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("H2", "humanisation", "User-Agent cohérent", h2_user_agent),
     ("H3", "humanisation", "Aucun mensonge détectable", h3_mensonges),
     ("H4", "humanisation", "Écran, matériel et permissions plausibles", h4_ecran_materiel),
+    ("H5", "humanisation", "Canvas, WebGL et audio lus sans bruit", h5_empreinte_lisible),
+    ("H6", "humanisation", "Polices, carte graphique et voix cohérentes", h6_systeme),
 )
 
 

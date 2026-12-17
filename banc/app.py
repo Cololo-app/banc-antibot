@@ -394,6 +394,20 @@ ENTETES_SECURITE = [
 ]
 
 
+class StatiquesVersionnes(StaticFiles):
+    """Sert /static/<version>/banc.js comme /static/banc.js : la version change à chaque déploiement.
+
+    Cloudflare impose au navigateur un cache de 4 h sur les .js, même si l'on demande « no-cache »,
+    et les modules importés (./outils.js) ne peuvent pas porter de « ?v= » : c'est donc le dossier
+    qui porte la version. Une adresse versionnée ne change jamais : cache d'un an.
+    """
+
+    def get_path(self, scope) -> str:
+        chemin = super().get_path(scope)
+        premier, _, reste = chemin.partition("/")
+        return reste if re.fullmatch(r"[0-9a-f]{10}", premier) and reste else chemin
+
+
 class EnTetesSecurite:
     """Ajoute les en-têtes de sécurité à toutes les réponses (middleware ASGI pur)."""
 
@@ -405,8 +419,10 @@ class EnTetesSecurite:
             await self.app(scope, receive, send)
             return
 
-        # Modules JavaScript importés sans ?v= : le navigateur revalide à chaque fois (ETag).
-        statique = scope["path"].startswith("/static/")
+        statique = None
+        if scope["path"].startswith("/static/"):
+            versionne = re.match(r"^/static/[0-9a-f]{10}/", scope["path"])
+            statique = b"public, max-age=31536000, immutable" if versionne else b"no-cache"
 
         async def envoyer(message) -> None:
             if message["type"] == "http.response.start":
@@ -414,8 +430,8 @@ class EnTetesSecurite:
                 message.setdefault("headers", [])
                 message["headers"] = list(message["headers"]) + [
                     (nom, valeur) for nom, valeur in ENTETES_SECURITE if nom not in deja]
-                if statique and b"cache-control" not in deja:
-                    message["headers"].append((b"cache-control", b"no-cache"))
+                if statique and message["status"] == 200:
+                    message["headers"].append((b"cache-control", statique))
             await send(message)
 
         await self.app(scope, receive, envoyer)
@@ -431,7 +447,7 @@ routes = [
     Route("/passages/{id}", detail_passage),
     Route("/sante", sante),
     Route("/robots.txt", robots),
-    Mount("/static", StaticFiles(directory=str(DOSSIER / "static")), name="static"),
+    Mount("/static", StatiquesVersionnes(directory=str(DOSSIER / "static")), name="static"),
 ]
 
 @contextlib.asynccontextmanager

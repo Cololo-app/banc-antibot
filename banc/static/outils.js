@@ -19,6 +19,19 @@ export function essayer(f, defaut = null) {
 
 export const attendre = (ms) => new Promise((resolve) => setTimeout(() => resolve(null), ms));
 
+// SHA-256 en hexadécimal (page en HTTPS) ; sans crypto.subtle, une empreinte courte de secours.
+export async function empreinteTexte(texte) {
+  const contenu = String(texte);
+  try {
+    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(contenu));
+    return Array.from(new Uint8Array(d)).map((o) => o.toString(16).padStart(2, "0")).join("");
+  } catch (e) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < contenu.length; i += 1) h = Math.imul(h ^ contenu.charCodeAt(i), 0x01000193) >>> 0;
+    return `fnv-${h.toString(16)}`;
+  }
+}
+
 // Exécute `code` dans un Worker jetable, lui envoie un message et rend sa première réponse.
 export function lancerWorker(code, delai = 2000) {
   return new Promise((resolve) => {
