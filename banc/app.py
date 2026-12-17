@@ -54,7 +54,7 @@ taches_ip: dict[str, asyncio.Task] = {}          # avis de proxycheck.io en cour
 def _version_statique() -> str:
     """Empreinte des fichiers statiques, pour que les navigateurs reprennent la dernière version."""
     h = hashlib.sha256()
-    for f in sorted((DOSSIER / "static").glob("*")):
+    for f in sorted(p for p in (DOSSIER / "static").rglob("*") if p.is_file()):
         h.update(f.name.encode() + f.read_bytes())
     return h.hexdigest()[:10]
 
@@ -405,12 +405,17 @@ class EnTetesSecurite:
             await self.app(scope, receive, send)
             return
 
+        # Modules JavaScript importés sans ?v= : le navigateur revalide à chaque fois (ETag).
+        statique = scope["path"].startswith("/static/")
+
         async def envoyer(message) -> None:
             if message["type"] == "http.response.start":
                 deja = {nom.lower() for nom, _ in message.get("headers", [])}
                 message.setdefault("headers", [])
                 message["headers"] = list(message["headers"]) + [
                     (nom, valeur) for nom, valeur in ENTETES_SECURITE if nom not in deja]
+                if statique and b"cache-control" not in deja:
+                    message["headers"].append((b"cache-control", b"no-cache"))
             await send(message)
 
         await self.app(scope, receive, envoyer)
