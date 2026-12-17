@@ -29,8 +29,14 @@ Free 1). Rien n'est codé ni installé tant que ce plan n'est pas validé.
 - Il défile avec `window.scrollTo`, par pas de 80 % d'écran, après une seule
   trajectoire de souris ; ses outils ne savent ni cliquer ni taper sur une
   page quelconque. La partie « comportement » le mesurera.
-- Sur sa capture Proxidize WebRTC du 17/12 : un seul candidat, en TCP, masqué
-  (`.local`), aucune adresse publique (« couldn't check »).
+- Sur sa capture Proxidize WebRTC du 17/12 au matin : un seul candidat, en TCP,
+  masqué (`.local`), aucune adresse publique (« couldn't check »).
+- **Mise à jour du 17/12, 18:10 (session Master Proxy)** : le relais UDP est en
+  service pour les programmes du hub, et le MCP est passé en SOCKS5 (ports
+  3200N). Le test WebRTC de Proxidize passe : deux candidats `srflx` en UDP
+  portent l'IP du modem. Juggler, le pilote de Camoucat, déclare le proxy avec
+  `TRANSPARENT_PROXY_RESOLVES_HOST` (lu dans son code) : même en SOCKS5, les
+  noms des pages sont résolus par le 3proxy, pas par le hub.
 - Sur sa capture Proxidize Fingerprint du 17/12 : la permission de
   géolocalisation est déjà « granted », alors qu'un vrai premier passage
   répond « prompt » ; le reste a l'air d'un PC Windows (WebGL ANGLE
@@ -163,11 +169,11 @@ double pile, réseau local, plage partagée, muet…). STUN publics de Google et
 Cloudflare, journal des candidats, comparaison avec l'IP de la connexion,
 adresse du hub en rouge. DNS : résolveurs vus par ipleak.net, appelé par la
 page (sans clé). Critères A7 à A10.
-Tu vérifies : bot aujourd'hui → coche A7 (pas de fuite) mais croix A8
-« WebRTC muet : l'UDP ne sort pas par le proxy » (attendu tant que Master
-Proxy ne relaie pas l'UDP), coche A9, et probablement une croix A10 (avec
-son réglage par défaut, le 3proxy résout par 8.8.8.8, chez Google, et non par
-les DNS de Free) ; ton PC → coches.
+Tu vérifies : bot → coches A7 (pas de fuite) et A8 (adresse publique = IP du
+modem, grâce au relais UDP de Master Proxy en service depuis le 17/12), coche
+A9, et probablement une croix A10 (avec son réglage par défaut, le 3proxy
+résout par 8.8.8.8, chez Google, et non par les DNS de Free) ; le même bot
+repassé en proxy HTTP → croix A8 « WebRTC muet » ; ton PC → coches.
 
 **Lot 6 — Traces d'automatisation.** webdriver, Selenium, Puppeteer,
 Playwright, CDP, headless, rendu logiciel (SwiftShader, llvmpipe), ressources
@@ -236,10 +242,11 @@ du MCP chaque matin, alerte si un critère passe au rouge.
 4. **Notre propre serveur STUN (lot 5).** Camoucat remplace l'adresse
    annoncée par WebRTC par l'IP du proxy : si l'UDP partait un jour
    directement du hub, les STUN de Google ne le montreraient pas, un STUN à
-   nous si (il voit l'adresse réelle d'où part l'UDP). Aujourd'hui aucun UDP ne sort, donc les
-   STUN publics suffisent pour mesurer. Recommandé : l'ajouter quand Master
-   Proxy relaiera l'UDP (port 3478/udp ouvert à tous ce jour-là, avec ton
-   accord).
+   nous si (il voit l'adresse réelle d'où part l'UDP). Le relais UDP de
+   Master Proxy marche depuis le 17/12 à 18:10 : c'est donc au lot 5 qu'il
+   faudra décider. Recommandé : l'ajouter à ce moment-là (port 3478/udp ouvert
+   à tous, avec ton accord) ; il confirmera côté serveur que l'UDP sort bien
+   par le modem.
 5. **Services à clés (lot 9)** : Turnstile (ton compte Cloudflare, gratuit) et
    reCAPTCHA v3 (projet Google Cloud, gratuit jusqu'à 10 000 par mois).
    Recommandé : oui, au lot 9 ; tu crées les clés à ce moment-là.
@@ -266,8 +273,9 @@ Rien de tout cela n'est fait avant ton accord, au moment du lot concerné :
 - Le MCP Camoucat : je le lis et je l'utilise, sans le modifier. Ses constats
   (défilement par script, pas d'outil pour cliquer et taper, géolocalisation
   déjà accordée) te sont rapportés.
-- Le relais UDP de WebRTC et le résolveur DNS du 3proxy restent à la session
-  Master Proxy ; la page dira simplement quand ils changent (A8, A10).
+- Le relais UDP de WebRTC (en service depuis le 17/12, 18:10) et le
+  résolveur DNS du 3proxy restent à la session Master Proxy ; la page dira
+  simplement ce qu'elle voit (A8, A10).
 
 ## Sources et licences vérifiées le 17/12/2026
 
