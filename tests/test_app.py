@@ -8,19 +8,52 @@ import unittest
 from starlette.testclient import TestClient
 
 from banc import app as module_app
-from tests.outils import IP_FREE, IP_HUB
+from tests.outils import FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, avis, geo_paris
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
+APPELS_PROXYCHECK: list[str] = []
+
+
+def fausse_fiche_locale(ip):
+    """DB-IP simulée : le hub chez OVH, tout le reste chez Free Mobile."""
+    return dict(FICHE_OVH if ip == IP_HUB else FICHE_FREE, ip=ip)
+
+
+async def faux_proxycheck(ip, client):
+    APPELS_PROXYCHECK.append(ip)
+    return avis("Hosting", "hebergeur") if ip == IP_HUB else avis()
+
+
+module_app.bases_ip.fiche_locale = fausse_fiche_locale
+module_app.fiches_ip.proxycheck = faux_proxycheck
 
 
 def auth(mot="essai-secret", utilisateur="bastien"):
     return {"Authorization": "Basic " + base64.b64encode(f"{utilisateur}:{mot}".encode()).decode()}
 
 
-def client_cloudflare():
-    """Comme en production : cloudflared parle depuis 127.0.0.1, le navigateur voit du https."""
-    return TestClient(module_app.app, base_url="https://antibot.naturef.fr", client=("127.0.0.1", 50000))
+def client_cloudflare(test):
+    """Comme en production : cloudflared parle depuis 127.0.0.1, le navigateur voit du https.
+
+    Ouvert comme gestionnaire de contexte : une seule boucle pour tout le test (les avis de
+    proxycheck.io tournent en tâche de fond entre deux requêtes), et le cycle de vie de l'appli.
+    """
+    client = TestClient(module_app.app, base_url="https://antibot.naturef.fr", client=("127.0.0.1", 50000))
+    client.__enter__()
+    test.addCleanup(client.__exit__, None, None, None)
+    return client
+
+
+def mesures(client, ident, ip=IP_FREE, geo=None):
+    """Envoie les deux groupes comme banc.js : socle, puis geo marqué « fin ». Rend les verdicts."""
+    r = client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(ip),
+                    json={"groupe": "socle", "donnees": SOCLE_OK})
+    assert r.status_code == 200, r.text
+    r = client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(ip),
+                    json={"groupe": "geo", "donnees": geo or geo_paris(), "fin": True})
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def par_cloudflare(ip, **autres):
@@ -31,9 +64,10 @@ def par_cloudflare(ip, **autres):
 class PageEtMesures(unittest.TestCase):
     def setUp(self):
         module_app.limiteur._vus.clear()
-        self.client = client_cloudflare()
+        self.client = client_cloudflare(self)
 
     def ouvrir(self, ip=IP_FREE, etiquette="essai", **entetes):
+        entetes.setdefault("Accept-Language", "fr-FR,fr;q=0.9")
         r = self.client.get(f"/?etiquette={etiquette}", headers=par_cloudflare(ip, **entetes))
         self.assertEqual(r.status_code, 200)
         ident = r.cookies.get("banc_id")
@@ -61,21 +95,37 @@ class PageEtMesures(unittest.TestCase):
 
     def test_mesures_du_navigateur_donnent_le_verdict(self):
         _, ident = self.ouvrir()
-        r = self.client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(IP_FREE),
-                             json={"groupe": "socle", "donnees": SOCLE_OK, "fin": True})
-        self.assertEqual(r.status_code, 200, r.text)
-        v = r.json()
+        v = mesures(self.client, ident)
         self.assertEqual(v["statut"], "humain", v)
+        self.assertEqual(v["resume_niveaux"], "Anonymat 6/6 · Humanisation 1/1")
+        self.assertEqual(v["fiche_ip"]["proxycheck"]["type"], "Wireless")
+        self.assertLess(abs(v["fiche_ip"]["horloge_ecart_ms"]), 5000)
         p = module_app.base.lire(ident)
         self.assertTrue(p["serveur"]["cookie_retour"])
         self.assertEqual(p["serveur"]["ips_vues"], [IP_FREE])
         self.assertEqual(p["statut"], "humain")
 
+    def test_avis_proxycheck_garde_24_h(self):
+        APPELS_PROXYCHECK.clear()
+        for _ in range(2):
+            _, ident = self.ouvrir(ip="37.171.0.99")
+            mesures(self.client, ident, ip="37.171.0.99")
+        self.assertEqual(APPELS_PROXYCHECK, ["37.171.0.99"])
+        self.assertTrue(module_app.base.lire(ident)["serveur"]["proxycheck"].get("cache"))
+
+    def test_horloge_et_fuseau_incoherents(self):
+        _, ident = self.ouvrir()
+        geo = geo_paris(fuseau="America/New_York", horloge_ms=geo_paris()["horloge_ms"] - 600_000)
+        v = mesures(self.client, ident, geo=geo)
+        a3 = next(c for c in v["criteres"] if c["code"] == "A3")
+        self.assertEqual(a3["statut"], "echec")
+        self.assertIn("America/New_York", a3["detail"])
+        self.assertIn("horloge du navigateur décalée", a3["detail"])
+
     def test_cookie_absent_au_retour(self):
         _, ident = self.ouvrir()
         self.client.cookies.clear()
-        v = self.client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(IP_FREE),
-                             json={"groupe": "socle", "donnees": SOCLE_OK, "fin": True}).json()
+        v = mesures(self.client, ident)
         self.assertEqual(v["statut"], "robot")
         self.assertEqual(v["echecs"], ["H1"])
 
@@ -100,9 +150,8 @@ class PageEtMesures(unittest.TestCase):
 
     def test_hub_et_en_tete_de_proxy(self):
         _, ident = self.ouvrir(ip=IP_HUB, Via="1.1 proxy")
-        v = self.client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(IP_HUB),
-                             json={"groupe": "socle", "donnees": SOCLE_OK, "fin": True}).json()
-        self.assertEqual(v["echecs"], ["A5", "A6"])
+        v = mesures(self.client, ident, ip=IP_HUB)
+        self.assertEqual(v["echecs"], ["A1", "A5", "A6"])
 
     def test_limite_de_passages(self):
         module_app.limiteur._vus.clear()
@@ -114,7 +163,7 @@ class PageEtMesures(unittest.TestCase):
 class Historique(unittest.TestCase):
     def setUp(self):
         module_app.limiteur._vus.clear()
-        self.client = client_cloudflare()
+        self.client = client_cloudflare(self)
 
     def test_mot_de_passe_exige(self):
         self.assertEqual(self.client.get("/passages/").status_code, 401)
@@ -123,10 +172,10 @@ class Historique(unittest.TestCase):
         self.assertEqual((r.status_code, r.headers["location"]), (308, "/passages/"))
 
     def test_liste_detail_et_json(self):
-        r = self.client.get("/?etiquette=historique", headers=par_cloudflare(IP_FREE, Authorization="Basic c2VjcmV0"))
+        r = self.client.get("/?etiquette=historique", headers=par_cloudflare(
+            IP_FREE, Authorization="Basic c2VjcmV0", **{"Accept-Language": "fr-FR,fr;q=0.9"}))
         ident = r.cookies.get("banc_id")
-        self.client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(IP_FREE),
-                         json={"groupe": "socle", "donnees": SOCLE_OK, "fin": True})
+        mesures(self.client, ident)
         liste = self.client.get("/passages/", headers=auth())
         self.assertEqual(liste.status_code, 200)
         self.assertIn(f"/passages/{ident}", liste.text)
@@ -157,7 +206,9 @@ class Historique(unittest.TestCase):
         self.assertEqual(entetes["cookie"], "session, autre (valeurs masquées)")
 
     def test_sante_et_robots(self):
-        self.assertTrue(self.client.get("/sante").json()["ok"])
+        sante = self.client.get("/sante").json()
+        self.assertTrue(sante["ok"])
+        self.assertIn("bases", sante)
         self.assertIn("Disallow: /", self.client.get("/robots.txt").text)
         self.assertEqual(self.client.get("/static/banc.js").status_code, 200)
 

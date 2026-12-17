@@ -11,6 +11,7 @@ import json
 import secrets
 import sqlite3
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -33,6 +34,13 @@ CREATE TABLE IF NOT EXISTS passages (
     statut     TEXT
 );
 CREATE INDEX IF NOT EXISTS passages_cree_le ON passages (cree_le);
+CREATE TABLE IF NOT EXISTS cache_ip (
+    ip      TEXT NOT NULL,
+    source  TEXT NOT NULL,
+    quand   REAL NOT NULL,
+    donnees TEXT NOT NULL,
+    PRIMARY KEY (ip, source)
+);
 """
 
 CHAMPS_JSON = ("en_tetes", "serveur", "signaux", "verdicts")
@@ -96,7 +104,8 @@ class Base:
             self._cx.commit()
 
     def ajouter_signaux(self, ident: str, groupe: str, donnees: dict[str, Any], *, ip: str,
-                        cookie_retour: bool, fin: bool) -> Optional[dict[str, Any]]:
+                        cookie_retour: bool, fin: bool,
+                        observations: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
         """Range les mesures d'un groupe et note ce que le serveur a vu de l'envoi. Rend le passage."""
         quand = maintenant().isoformat(timespec="milliseconds")
         with self._verrou:
@@ -113,6 +122,7 @@ class Base:
             serveur["cookie_retour"] = bool(serveur.get("cookie_retour")) or cookie_retour
             if fin and not serveur.get("fin_le"):
                 serveur["fin_le"] = quand
+            serveur.update(observations or {})
             p["maj_le"] = quand
             self._cx.execute(
                 "UPDATE passages SET signaux = ?, serveur = ?, maj_le = ? WHERE id = ?",
@@ -120,6 +130,32 @@ class Base:
                  quand, ident))
             self._cx.commit()
         return p
+
+    def completer_serveur(self, ident: str, ajouts: dict[str, Any]) -> None:
+        """Ajoute des observations du serveur (fiche IP arrivée plus tard…), sans rien écraser d'autre."""
+        with self._verrou:
+            ligne = self._cx.execute("SELECT serveur FROM passages WHERE id = ?", (ident,)).fetchone()
+            if ligne is None:
+                return
+            serveur = json.loads(ligne["serveur"]) | ajouts
+            self._cx.execute("UPDATE passages SET serveur = ? WHERE id = ?",
+                             (json.dumps(serveur, ensure_ascii=False), ident))
+            self._cx.commit()
+
+    # -- cache des avis sur les IP (proxycheck.io…) ----------------------------------------
+    def cache_lire(self, ip: str, source: str, duree_s: float) -> Optional[dict[str, Any]]:
+        limite = time.time() - duree_s
+        with self._verrou:
+            ligne = self._cx.execute("SELECT donnees FROM cache_ip WHERE ip = ? AND source = ? AND quand >= ?",
+                                     (ip, source, limite)).fetchone()
+        return json.loads(ligne["donnees"]) if ligne else None
+
+    def cache_ecrire(self, ip: str, source: str, donnees: dict[str, Any]) -> None:
+        with self._verrou:
+            self._cx.execute("INSERT OR REPLACE INTO cache_ip (ip, source, quand, donnees) VALUES (?, ?, ?, ?)",
+                             (ip, source, time.time(), json.dumps(donnees, ensure_ascii=False)))
+            self._cx.execute("DELETE FROM cache_ip WHERE quand < ?", (time.time() - 7 * 86400,))
+            self._cx.commit()
 
     def enregistrer_verdicts(self, ident: str, verdicts: dict[str, Any]) -> None:
         with self._verrou:

@@ -8,10 +8,12 @@ clients : un client sans JavaScript, le Chrome du hub sans fenêtre, et le MCP C
 un modem Free (connecteur « Navigateur + proxy », appelé sur 127.0.0.1:8110). Chaque lot ajoute
 ses contrôles. Résultat dans var/recette/derniere.json.
 
-Attendus du lot 1 :
-- client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript) et A6 (hub) ;
-- Chrome du hub : H1 et A5 réussis, A6 en échec (la connexion vient du hub) ;
-- MCP Camoucat : IP Free, H1, A5 et A6 réussis, la page lue par le bot dit « Passe pour un humain ».
+Attendus (lots 1 et 2) :
+- client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript), A1 (IP
+  d'hébergeur OVH) et A6 (hub) ;
+- Chrome du hub : H1 et A5 réussis, A1 et A6 en échec (il sort par le hub, chez OVH) ;
+- MCP Camoucat : IP Free Mobile, tous les critères réussis (A1 à A6, H1), la page lue par le bot
+  dit « Passe pour un humain ».
 """
 
 from __future__ import annotations
@@ -119,6 +121,20 @@ def sante() -> None:
           f"local {local} ; public HTTP {public.status_code}, règles v{public.json().get('version_regles')}")
 
 
+@controle("bases IP (DB-IP, Tor)")
+def bases_ip() -> None:
+    bases = httpx.get(f"{LOCAL}/sante", timeout=10).json().get("bases") or {}
+    ok = bool(bases.get("dbip_asn") and bases.get("dbip_city") and bases.get("tor"))
+    noter("bases IP (DB-IP, Tor)", OK if ok else ECHEC,
+          f"DB-IP AS {bases.get('dbip_asn')}, ville {bases.get('dbip_city')} ; Tor : {bases.get('tor')}")
+
+
+def detail(ident: str) -> dict[str, Any]:
+    r = httpx.get(f"{PUBLIC}/passages/{ident}.json", auth=AUTH, timeout=20)
+    r.raise_for_status()
+    return {c["code"]: c for c in r.json()["verdicts"]["criteres"]}
+
+
 @controle("historique protégé")
 def historique() -> None:
     sans = httpx.get(f"{PUBLIC}/passages/", timeout=20).status_code
@@ -139,7 +155,7 @@ def verifier_sans_js(etiquette: str, ouvert_a: float) -> None:
     if reste > 0:
         time.sleep(reste)
     p = attendre_passage(etiquette)
-    attendu = p["statut"] == "robot" and {"H1", "A6"} <= set(p["echecs"])
+    attendu = p["statut"] == "robot" and {"A1", "A6", "H1"} <= set(p["echecs"])
     noter("client sans JavaScript (hub)", OK if attendu else ECHEC,
           ("repéré comme attendu : " if attendu else "INATTENDU : ") + resume(p))
 
@@ -161,9 +177,9 @@ def chrome_du_hub(etiquette: str) -> None:
 
     texte = asyncio.run(lancer())
     p = attendre_passage(etiquette)
-    attendu = "H1" not in p["echecs"] and "A5" not in p["echecs"] and "A6" in p["echecs"]
+    attendu = "H1" not in p["echecs"] and "A5" not in p["echecs"] and {"A1", "A6"} <= set(p["echecs"])
     noter("Chrome du hub sans fenêtre", OK if attendu else ECHEC,
-          ("attendu (A6 : il sort par le hub) : " if attendu else "INATTENDU : ") + resume(p)
+          ("attendu (A1 et A6 : il sort par le hub, chez OVH) : " if attendu else "INATTENDU : ") + resume(p)
           + f" · page : « {texte[:90]} »")
 
 
@@ -214,9 +230,13 @@ def passage_mcp(etiquette: str) -> None:
     texte = json.dumps(reponse, ensure_ascii=False)
     lu = next((morceau.split("\\n")[0] for morceau in texte.split("Verdict final : ")[1:]), None)
     p = attendre_passage(etiquette)
-    attendu = p["statut"] == "humain" and not p["ip"].startswith("51.68.")
+    criteres = detail(p["id"])
+    tous = all(c["statut"] == "reussi" for c in criteres.values())
+    attendu = p["statut"] == "humain" and tous and not p["ip"].startswith("51.68.")
+    a1 = criteres.get("A1", {}).get("detail", "")
     noter("passage réel du MCP Camoucat", OK if attendu else ECHEC,
-          ("passe pour un humain : " if attendu else "INATTENDU : ") + resume(p)
+          ("passe pour un humain, tous critères réussis : " if attendu else "INATTENDU : ") + resume(p)
+          + f" · A1 : {a1[:90]}"
           + (f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot"))
 
 
@@ -234,6 +254,7 @@ def main() -> int:
     tests_hors_ligne()
     service()
     sante()
+    bases_ip()
     historique()
     sans_js = f"recette-sans-js-{marque}"
     ouvert_a: Optional[float] = None

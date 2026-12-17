@@ -18,8 +18,9 @@ from typing import Any, Callable, Optional
 
 from . import config
 from .base import maintenant
+from .fuseaux import canonique, decalage_js_attendu, fuseaux_du_pays
 
-VERSION = 1
+VERSION = 2
 
 REUSSI, ECHEC, NON_MESURE, EN_ATTENTE = "reussi", "echec", "non_mesure", "en_attente"
 AXES = (("anonymat", "Anonymat"), ("humanisation", "Humanisation"))
@@ -149,8 +150,180 @@ def h1_navigateur_actif(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
                     "et IndexedDB fonctionnent.")
 
 
+# --------------------------------------------------------------------------------------------
+# Lot 2 : IP et géographie
+# --------------------------------------------------------------------------------------------
+# Langues plausibles en première position selon le pays de l'IP (sous-étiquette principale).
+LANGUES_PAYS = {
+    "FR": {"fr"}, "MC": {"fr"}, "BE": {"fr", "nl", "de"}, "LU": {"fr", "de", "lb"},
+    "CH": {"de", "fr", "it", "rm"}, "CA": {"en", "fr"}, "US": {"en", "es"}, "GB": {"en"},
+    "IE": {"en", "ga"}, "DE": {"de"}, "AT": {"de"}, "ES": {"es", "ca", "eu", "gl"}, "IT": {"it"},
+    "PT": {"pt"}, "BR": {"pt"}, "NL": {"nl"}, "PL": {"pl"},
+}
+
+
+def _fiche(p: dict[str, Any]) -> dict[str, Any]:
+    return (p.get("serveur") or {}).get("ip_info") or {}
+
+
+def _avis(p: dict[str, Any]) -> Optional[dict[str, Any]]:
+    return (p.get("serveur") or {}).get("proxycheck")
+
+
+def _operateur(f: dict[str, Any]) -> str:
+    if f.get("operateur"):
+        return f"{f['operateur']} (AS{f.get('as')})"
+    return "opérateur inconnu"
+
+
+def _utc(decalage_js: int) -> str:
+    minutes = -decalage_js
+    signe = "+" if minutes >= 0 else "-"
+    h, m = divmod(abs(minutes), 60)
+    return "UTC" if minutes == 0 else f"UTC{signe}{h}" + (f":{m:02d}" if m else "")
+
+
+def _phrase(morceaux: list[str]) -> str:
+    """Morceaux reliés par « ; », majuscule au début sauf si le texte commence par du code."""
+    texte = " ; ".join(morceaux)
+    premier = texte.split(" ", 1)[0]
+    if "." not in premier and "(" not in premier:
+        texte = texte[:1].upper() + texte[1:]
+    return texte + "."
+
+
+def _attente_js(p: dict[str, Any], quand: datetime, quoi: str) -> tuple[str, str]:
+    if _age(p, quand) < config.DELAI_JS and not (p.get("serveur") or {}).get("fin_le"):
+        return EN_ATTENTE, f"En attente : {quoi}."
+    return NON_MESURE, f"Non reçu : {quoi} (pas de JavaScript ?)."
+
+
+def a1_ip_mobile(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    f = _fiche(p)
+    if f.get("privee"):
+        return NON_MESURE, f"Adresse locale ou privée ({p['ip']}) : essai hors Internet."
+    if not f.get("bases"):
+        return NON_MESURE, "Base DB-IP absente : type d'IP inconnu."
+    avis = _avis(p)
+    classe = f.get("classe_as")
+    classe_avis = avis.get("classe") if avis and avis.get("ok") else None
+    if avis and avis.get("ok") and (avis.get("detections") or {}).get("hosting"):
+        classe_avis = "hebergeur"
+    texte_avis = f" ; proxycheck.io : {avis.get('type')}" if classe_avis else ""
+    operateur = _operateur(f)
+    if "hebergeur" in (classe, classe_avis):
+        return ECHEC, f"IP d'hébergeur : {operateur}{texte_avis}."
+    if "mobile" in (classe, classe_avis):
+        return REUSSI, f"IP mobile : {operateur}{texte_avis}."
+    if "fixe" in (classe, classe_avis):
+        return ECHEC, f"IP de box fixe : {operateur}{texte_avis}."
+    if classe_avis == "entreprise":
+        return ECHEC, f"IP de réseau d'entreprise : {operateur}{texte_avis}."
+    if avis is None:
+        return EN_ATTENTE, f"En attente de l'avis de proxycheck.io sur {operateur}."
+    if not avis.get("ok"):
+        return NON_MESURE, f"{operateur} : type indéterminé, proxycheck.io indisponible ({avis.get('erreur')})."
+    return NON_MESURE, f"Type d'IP inconnu : {operateur}{texte_avis}."
+
+
+def a2_listes(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    f = _fiche(p)
+    if f.get("privee"):
+        return NON_MESURE, "Adresse locale ou privée : pas de liste à consulter."
+    avis = _avis(p)
+    raisons = []
+    if f.get("tor"):
+        raisons.append("sortie Tor (liste officielle)")
+    risque = None
+    if avis and avis.get("ok"):
+        d = avis.get("detections") or {}
+        for cle, nom in (("proxy", "proxy"), ("vpn", "VPN"), ("tor", "Tor"), ("compromised", "machine compromise"),
+                         ("scraper", "scraper"), ("anonymous", "anonymiseur")):
+            if d.get(cle):
+                raisons.append(f"{nom} selon proxycheck.io")
+        risque = d.get("risk")
+        if isinstance(risque, (int, float)) and risque >= 67:
+            raisons.append(f"risque {risque}/100 selon proxycheck.io")
+    if raisons:
+        return ECHEC, "IP listée : " + ", ".join(raisons) + "."
+    tor = {True: "sortie Tor", False: "absente de la liste Tor", None: "liste Tor indisponible"}[f.get("tor")]
+    if avis is None:
+        return EN_ATTENTE, f"En attente de proxycheck.io ({tor})."
+    if not avis.get("ok"):
+        return NON_MESURE, f"proxycheck.io indisponible ({avis.get('erreur')}) ; {tor}."
+    return REUSSI, f"Ni proxy, ni VPN, ni Tor selon proxycheck.io (risque {risque}/100) ; {tor}."
+
+
+def a3_pays_fuseau(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    f = _fiche(p)
+    if f.get("privee"):
+        return NON_MESURE, "Adresse locale ou privée : pas de pays."
+    if not f.get("pays_code"):
+        return NON_MESURE, "Pays de l'IP inconnu (base DB-IP absente ou adresse inconnue)."
+    g = (p.get("signaux") or {}).get("geo")
+    if not g:
+        return _attente_js(p, quand, "le fuseau du navigateur")
+    pays, nom_pays = f["pays_code"], f.get("pays") or f["pays_code"]
+    problemes = []
+    if pays != config.PAYS_ATTENDU:
+        problemes.append(f"IP en {nom_pays} ({pays}), attendu {config.PAYS_ATTENDU}")
+    fuseau = str(g.get("fuseau") or "")
+    attendus = fuseaux_du_pays(pays)
+    decalage = g.get("decalage_min")
+    if not fuseau:
+        problemes.append("le navigateur ne donne pas de fuseau")
+    elif attendus and canonique(fuseau) not in attendus:
+        problemes.append(f"fuseau du navigateur {fuseau}, hors du pays de l'IP ({', '.join(sorted(attendus))[:60]})")
+    attendu = decalage_js_attendu(canonique(fuseau), quand) if fuseau else None
+    if isinstance(decalage, int) and attendu is not None and decalage != attendu:
+        problemes.append(f"décalage {_utc(decalage)} incohérent avec {fuseau} ({_utc(attendu)})")
+    ecart = (p.get("serveur") or {}).get("horloge_ecart_ms")
+    if isinstance(ecart, (int, float)) and abs(ecart) > config.ECART_HORLOGE_MAX_S * 1000:
+        problemes.append(f"horloge du navigateur décalée de {ecart / 1000:+.0f} s")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    lieu = ", ".join(x for x in (f.get("ville"), nom_pays) if x)
+    horloge = f" ; horloge à {abs(ecart) / 1000:.1f} s près".replace(".", ",") if isinstance(ecart, (int, float)) else ""
+    return REUSSI, f"IP en {lieu} ; fuseau {fuseau} ({_utc(decalage) if isinstance(decalage, int) else '?'}) cohérent{horloge}."
+
+
+def _accept_language(p: dict[str, Any]) -> str:
+    return next((v for n, v in p.get("en_tetes") or [] if n.lower() == "accept-language"), "")
+
+
+def a4_langues(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    g = (p.get("signaux") or {}).get("geo")
+    if not g:
+        return _attente_js(p, quand, "les langues du navigateur")
+    langues = [str(x) for x in (g.get("langues") or [])]
+    entete = _accept_language(p)
+    tags = [t.split(";")[0].strip() for t in entete.split(",") if t.strip()]
+    problemes = []
+    if not langues:
+        problemes.append("navigator.languages est vide (signe classique de robot)")
+    elif g.get("langue") and str(g["langue"]).lower() != langues[0].lower():
+        problemes.append(f"navigator.language ({g['langue']}) n'est pas la première de navigator.languages ({langues[0]})")
+    if not tags:
+        problemes.append("aucun en-tête Accept-Language")
+    elif langues and [t.lower() for t in tags] != [l.lower() for l in langues[:len(tags)]]:
+        problemes.append(f"en-tête Accept-Language ({entete[:60]}) différent de navigator.languages ({', '.join(langues)[:60]})")
+    f = _fiche(p)
+    premiere = (langues or tags or [""])[0].split("-")[0].lower()
+    plausibles = LANGUES_PAYS.get(f.get("pays_code") or "")
+    if plausibles and premiere and premiere not in plausibles:
+        problemes.append(f"langue principale « {premiere} » peu probable pour une IP en {f.get('pays') or f.get('pays_code')}")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    pays = f" et cohérentes avec une IP en {f.get('pays')}" if plausibles else ""
+    return REUSSI, f"Langues {', '.join(langues)} : identiques à l'en-tête Accept-Language{pays}."
+
+
 # Ordre d'affichage dans la boîte de synthèse.
 CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
+    ("A1", "anonymat", "IP d'un opérateur mobile", a1_ip_mobile),
+    ("A2", "anonymat", "IP absente des listes de proxys, VPN et Tor", a2_listes),
+    ("A3", "anonymat", "Pays, fuseau et horloge cohérents", a3_pays_fuseau),
+    ("A4", "anonymat", "Langues cohérentes", a4_langues),
     ("A5", "anonymat", "Aucun en-tête de proxy", a5_en_tetes_proxy),
     ("A6", "anonymat", "Aucune adresse du hub ni du VPS des sites", a6_adresses_surveillees),
     ("H1", "humanisation", "JavaScript, cookies et stockage acceptés", h1_navigateur_actif),

@@ -29,10 +29,14 @@ un tiret gris quand la mesure n'a pas pu se faire (ni pour ni contre). Résultat
 anonymat et humanisation. Quand tout est mesuré, la page ajoute la ligne `#verdict-final`
 (attributs `data-statut` = `humain` ou `robot`, et `data-echecs`).
 
-Critères en place (lot 1) :
+Critères en place (lots 1 et 2) :
 
 | Code | Critère | Comment |
 |---|---|---|
+| A1 | IP d'un opérateur mobile | AS de la base DB-IP (Free Mobile = mobile ; OVH, AWS… = hébergeur ; Orange, SFR, Bouygues = fixe ou mobile), départagé par proxycheck.io (« Wireless » = mobile, « Residential » = box, « Hosting », « Business ») |
+| A2 | IP absente des listes de proxys, VPN et Tor | liste officielle des sorties Tor ; proxycheck.io : proxy, VPN, Tor, machine compromise, scraper, anonymiseur, risque ≥ 67/100 |
+| A3 | Pays, fuseau et horloge cohérents | pays de l'IP = `BANC_PAYS_ATTENDU` (FR) ; fuseau du navigateur parmi ceux du pays (`zone.tab`) ; `getTimezoneOffset()` conforme au fuseau ; horloge à moins de 60 s de celle du serveur |
+| A4 | Langues cohérentes | `navigator.languages` non vide, égal à l'en-tête Accept-Language (sans les poids), première langue plausible pour le pays |
 | A5 | Aucun en-tête de proxy | Via, Forwarded, X-Real-IP… ; X-Forwarded-For autre que celui que pose Cloudflare |
 | A6 | Aucune adresse du hub ni du VPS des sites | IP de la connexion et valeurs des en-têtes, comparées à `BANC_ADRESSES_SURVEILLEES` |
 | H1 | JavaScript, cookies et stockage acceptés | cookie du serveur revenu, cookie JavaScript, localStorage, sessionStorage, IndexedDB ; sans JavaScript au bout de 30 s : échec |
@@ -47,7 +51,14 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
 - `banc/base.py` : SQLite `var/banc.sqlite`, un passage par visite, gardé `BANC_JOURS` jours.
 - `banc/static/banc.js` : mesures du navigateur, envoi par groupe à
   `/api/passages/{id}/signaux`, affichage des verdicts.
+- `banc/ip.py` : fiche de l'IP. DB-IP Lite (`var/geo/`, licence CC BY 4.0, lien affiché sur la
+  page) et liste Tor tout de suite ; avis de proxycheck.io en tâche de fond (sans clé :
+  100 requêtes par jour, avis gardé 24 h par IP dans la base). Le service recharge la liste
+  Tor toutes les heures et la base DB-IP du mois une fois par jour si besoin.
+- `banc/fuseaux.py` : fuseaux par pays et alias, lus dans `/usr/share/zoneinfo`.
 - Les valeurs des en-têtes `Authorization` et `Cookie` sont masquées avant d'être gardées.
+- Derrière cloudflared, l'ordre des en-têtes est perdu (triés par ordre alphabétique) et
+  Cloudflare réécrit `accept-encoding` : ces deux indices ne servent pas ici.
 - Limites : 20 passages et 240 envois par minute et par IP.
 
 ## Installation, publication, recette

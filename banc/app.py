@@ -12,8 +12,10 @@ dans CF-Connecting-IP.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
+import contextlib
 import hashlib
 import hmac
 import json
@@ -24,6 +26,7 @@ from collections import defaultdict, deque
 from datetime import datetime
 from typing import Any, Optional
 
+import httpx
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -31,7 +34,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import config, regles
+from . import config, ip as fiches_ip, regles
 from .base import PARIS, Base, maintenant, nouvel_id
 
 log = logging.getLogger("banc")
@@ -42,7 +45,10 @@ GROUPE = re.compile(r"^[a-z_]{1,30}$")
 COOKIE = "banc_id"
 
 base = Base(config.BASE)
+bases_ip = fiches_ip.Bases()
 templates = Jinja2Templates(directory=str(DOSSIER / "templates"))
+client_http: Optional[httpx.AsyncClient] = None
+taches_ip: dict[str, asyncio.Task] = {}          # avis de proxycheck.io en cours, par passage
 
 
 def _version_statique() -> str:
@@ -171,6 +177,52 @@ templates.env.filters["court_ua"] = _court_ua
 
 
 # --------------------------------------------------------------------------------------------
+# Fiche IP : DB-IP et Tor tout de suite, proxycheck.io en tâche de fond
+# --------------------------------------------------------------------------------------------
+async def completer_ip(ident: str, ip: str, privee: bool) -> None:
+    try:
+        if privee:
+            avis = {"ok": False, "erreur": "adresse locale ou privée"}
+        else:
+            avis = base.cache_lire(ip, "proxycheck", fiches_ip.DUREE_CACHE_PROXYCHECK)
+            if avis is not None:
+                avis = avis | {"cache": True}
+            else:
+                if client_http is not None:
+                    avis = await fiches_ip.proxycheck(ip, client_http)
+                else:
+                    async with httpx.AsyncClient() as client:
+                        avis = await fiches_ip.proxycheck(ip, client)
+                if avis.get("ok"):
+                    base.cache_ecrire(ip, "proxycheck", avis)
+                else:
+                    log.warning("proxycheck.io pour %s : %s", ip, avis.get("erreur"))
+        base.completer_serveur(ident, {"proxycheck": avis})
+    except Exception as e:  # noqa: BLE001 — la fiche IP ne doit jamais casser un passage
+        log.warning("fiche IP de %s incomplète : %s: %s", ident, type(e).__name__, e)
+        base.completer_serveur(ident, {"proxycheck": {"ok": False, "erreur": f"{type(e).__name__}"}})
+
+
+def lancer_completer_ip(ident: str, ip: str, privee: bool) -> None:
+    tache = asyncio.create_task(completer_ip(ident, ip, privee))
+    taches_ip[ident] = tache
+    tache.add_done_callback(lambda _t: taches_ip.pop(ident, None))
+
+
+async def attendre_fiche_ip(ident: str, delai: float = 6.0) -> None:
+    tache = taches_ip.get(ident)
+    if tache is not None and not tache.done():
+        with contextlib.suppress(asyncio.TimeoutError, Exception):
+            await asyncio.wait_for(asyncio.shield(tache), timeout=delai)
+
+
+def fiche_ip(p: dict[str, Any]) -> dict[str, Any]:
+    serveur = p.get("serveur") or {}
+    return {"ip_info": serveur.get("ip_info"), "proxycheck": serveur.get("proxycheck"),
+            "horloge_ecart_ms": serveur.get("horloge_ecart_ms")}
+
+
+# --------------------------------------------------------------------------------------------
 # Page de test
 # --------------------------------------------------------------------------------------------
 async def page_test(request: Request) -> Response:
@@ -192,15 +244,18 @@ async def page_test(request: Request) -> Response:
         "ip": ip,
         "user_agent": request.headers.get("user-agent"),
         "en_tetes": en_tetes_masques(request),
-        "serveur": {"chemin": chemin[:300], "envois": 0, "ips_vues": [], "cookie_retour": False},
+        "serveur": {"chemin": chemin[:300], "envois": 0, "ips_vues": [], "cookie_retour": False,
+                    "ip_info": bases_ip.fiche_locale(ip)},
         "signaux": {},
     }
     base.creer(passage)
+    lancer_completer_ip(passage["id"], ip, bool(passage["serveur"]["ip_info"].get("privee")))
     verdicts = regles.evaluer(passage, quand)
     base.enregistrer_verdicts(passage["id"], verdicts)
     log.info("passage %s ouvert : ip=%s étiquette=%s ua=%s", passage["id"], ip, etiquette,
              _court_ua(passage["user_agent"]))
-    reponse = templates.TemplateResponse(request, "page.html", {"p": passage, "v": verdicts})
+    reponse = templates.TemplateResponse(request, "page.html", {"p": passage, "v": verdicts,
+                                                                 "f": passage["serveur"]["ip_info"]})
     https = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
     reponse.set_cookie(COOKIE, passage["id"], max_age=3600, path="/", secure=https, httponly=True,
                        samesite="lax")
@@ -231,13 +286,20 @@ async def recevoir_signaux(request: Request) -> Response:
         return JSONResponse({"erreur": "passage inconnu"}, status_code=404)
     if (maintenant() - datetime.fromisoformat(p["cree_le"])).total_seconds() > config.DUREE_MAX_PASSAGE:
         return JSONResponse({"erreur": "passage clos"}, status_code=410)
+    observations = {}
+    if groupe == "geo" and isinstance(donnees.get("horloge_ms"), (int, float)):
+        # Écart entre l'horloge du navigateur et celle du serveur (le trajet ajoute quelques centaines de ms).
+        observations["horloge_ecart_ms"] = round(donnees["horloge_ms"] - time.time() * 1000)
+    fin = bool(message.get("fin"))
+    if fin:
+        await attendre_fiche_ip(ident)
     p = base.ajouter_signaux(ident, groupe, donnees, ip=ip, cookie_retour=request.cookies.get(COOKIE) == ident,
-                             fin=bool(message.get("fin")))
+                             fin=fin, observations=observations)
     verdicts = regles.evaluer(p)
     base.enregistrer_verdicts(ident, verdicts)
-    if message.get("fin"):
+    if fin:
         log.info("passage %s : %s (%s)", ident, verdicts["statut"], ", ".join(verdicts["echecs"]) or "aucun échec")
-    return JSONResponse(verdicts, headers={"Cache-Control": "no-store"})
+    return JSONResponse(verdicts | {"fiche_ip": fiche_ip(p)}, headers={"Cache-Control": "no-store"})
 
 
 # --------------------------------------------------------------------------------------------
@@ -313,7 +375,8 @@ async def json_passage(request: Request) -> Response:
 # --------------------------------------------------------------------------------------------
 async def sante(request: Request) -> Response:
     return JSONResponse({"ok": True, "passages": base.compter(), "version_regles": regles.VERSION,
-                         "statique": VERSION_STATIQUE}, headers={"Cache-Control": "no-store"})
+                         "statique": VERSION_STATIQUE, "bases": bases_ip.etat()},
+                        headers={"Cache-Control": "no-store"})
 
 
 async def robots(request: Request) -> Response:
@@ -365,5 +428,19 @@ routes = [
     Mount("/static", StaticFiles(directory=str(DOSSIER / "static")), name="static"),
 ]
 
+@contextlib.asynccontextmanager
+async def cycle_de_vie(_app):
+    global client_http
+    client_http = httpx.AsyncClient(headers={"User-Agent": "banc-antibot/1"})
+    boucle = asyncio.create_task(fiches_ip.boucle_mises_a_jour(bases_ip)) if config.MISES_A_JOUR else None
+    try:
+        yield
+    finally:
+        if boucle:
+            boucle.cancel()
+        await client_http.aclose()
+
+
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s : %(message)s")
-app = EnTetesSecurite(Starlette(routes=routes))
+logging.getLogger("httpx").setLevel(logging.WARNING)       # une ligne par appel à proxycheck.io : trop
+app = EnTetesSecurite(Starlette(routes=routes, lifespan=cycle_de_vie))

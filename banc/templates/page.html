@@ -19,6 +19,25 @@
 
   <noscript><p class="alerte">JavaScript est désactivé : les contrôles du navigateur ne peuvent pas tourner, et le critère H1 sera en échec.</p></noscript>
 
+  {% set types_ip = {"mobile": "mobile", "fixe": "box fixe", "mixte": "opérateur fixe et mobile (proxycheck.io tranche)", "hebergeur": "hébergeur", "inconnu": "inconnu"} %}
+  <section class="bloc" id="adresse-ip">
+    <h2>Adresse IP</h2>
+    <table class="fiche">
+      <tr><th>Adresse IP publique</th><td><code>{{ f.ip }}</code>{% if f.version %} (IPv{{ f.version }}){% endif %}</td></tr>
+      <tr><th>Ville, région</th><td>{{ f.ville or "?" }}{% if f.region %}, {{ f.region }}{% endif %}</td></tr>
+      <tr><th>Pays, continent</th><td>{{ f.pays or "?" }}{% if f.pays_code %} ({{ f.pays_code }}){% endif %}{% if f.continent %}, {{ f.continent }}{% endif %}</td></tr>
+      <tr><th>Opérateur</th><td>{{ f.operateur or "?" }}</td></tr>
+      <tr><th>Numéro d'AS</th><td>{% if f.as %}AS{{ f.as }}{% else %}?{% endif %}</td></tr>
+      <tr><th>Type d'IP (selon l'AS)</th><td>{{ types_ip.get(f.classe_as, "?") }}</td></tr>
+      <tr><th>Avis de proxycheck.io</th><td id="ip-proxycheck">en cours…</td></tr>
+      <tr><th>Sortie Tor</th><td>{{ {True: "oui", False: "non"}.get(f.tor, "liste indisponible") }} (liste officielle du projet Tor)</td></tr>
+      <tr><th>Fuseau du navigateur</th><td id="ip-fuseau">pas encore de mesure</td></tr>
+      <tr><th>Horloge du navigateur</th><td id="ip-horloge">pas encore de mesure</td></tr>
+      <tr><th>Langues du navigateur</th><td id="ip-langues">pas encore de mesure</td></tr>
+    </table>
+    <p class="note">Géolocalisation de l'IP : <a href="https://db-ip.com" rel="noopener">IP Geolocation by DB-IP</a> (licence CC BY 4.0). Type d'IP et listes : proxycheck.io et la liste des sorties Tor, interrogés par le serveur du banc, jamais par votre navigateur.</p>
+  </section>
+
   <section class="bloc" id="connexion">
     <h2>Connexion vue par le serveur</h2>
     <table class="fiche">

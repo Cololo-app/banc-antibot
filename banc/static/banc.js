@@ -102,6 +102,28 @@
   }
 
   // ---------------------------------------------------------------------------------------
+  // Groupe « geo » : fuseau, décalage, horloge, langues (critères A3 et A4)
+  // ---------------------------------------------------------------------------------------
+  function mesurerGeo() {
+    let fuseau = null;
+    let locale = null;
+    try {
+      const options = Intl.DateTimeFormat().resolvedOptions();
+      fuseau = options.timeZone || null;
+      locale = options.locale || null;
+    } catch (e) { /* Intl absent : le serveur le verra */ }
+    return {
+      fuseau,
+      decalage_min: new Date().getTimezoneOffset(),
+      intl_locale: locale,
+      langue: navigator.language || null,
+      langues: Array.from(navigator.languages || []).slice(0, 20),
+      date_texte: String(new Date()).slice(0, 120),
+      horloge_ms: Date.now(),          // en dernier : le serveur mesure l'écart à la réception
+    };
+  }
+
+  // ---------------------------------------------------------------------------------------
   // Affichage
   // ---------------------------------------------------------------------------------------
   function element(balise, classe, texte) {
@@ -175,15 +197,58 @@
     }
   }
 
+  function remplir(id, texte) {
+    const cellule = document.getElementById(id);
+    if (cellule) cellule.textContent = texte;
+  }
+
+  function utc(decalageJs) {
+    const minutes = -decalageJs;
+    if (minutes === 0) return "UTC";
+    const h = Math.floor(Math.abs(minutes) / 60);
+    const m = Math.abs(minutes) % 60;
+    return `UTC${minutes > 0 ? "+" : "-"}${h}${m ? ":" + String(m).padStart(2, "0") : ""}`;
+  }
+
+  function afficherFicheIP(fiche, geo) {
+    const avis = fiche && fiche.proxycheck;
+    if (!avis) {
+      remplir("ip-proxycheck", "pas de réponse à temps");
+    } else if (!avis.ok) {
+      remplir("ip-proxycheck", `indisponible (${avis.erreur})`);
+    } else {
+      const d = avis.detections || {};
+      const oui = (x) => (x ? "oui" : "non");
+      remplir("ip-proxycheck",
+        `${avis.type || "?"} · ${avis.fournisseur || "?"} · proxy ${oui(d.proxy)}, VPN ${oui(d.vpn)}, ` +
+        `Tor ${oui(d.tor)}, hébergeur ${oui(d.hosting)}, anonymiseur ${oui(d.anonymous)} · ` +
+        `risque ${d.risk ?? "?"}/100${avis.cache ? " (avis gardé moins de 24 h)" : ""}`);
+    }
+    if (geo) {
+      remplir("ip-fuseau", `${geo.fuseau || "(aucun)"} · décalage ${utc(geo.decalage_min)} · ${geo.date_texte}`);
+      remplir("ip-langues", `${(geo.langues || []).join(", ") || "(aucune)"} · navigator.language : ` +
+        `${geo.langue || "(aucune)"} · locale Intl : ${geo.intl_locale || "(aucune)"}`);
+    }
+    const ecart = fiche && fiche.horloge_ecart_ms;
+    if (typeof ecart === "number") {
+      remplir("ip-horloge", `écart de ${(ecart / 1000).toFixed(1).replace(".", ",")} s avec le serveur ` +
+        "(le trajet de la requête compte dedans)");
+    }
+  }
+
   // ---------------------------------------------------------------------------------------
-  // Déroulé
+  // Déroulé : un envoi par groupe de mesures, le dernier marqué « fin »
   // ---------------------------------------------------------------------------------------
   async function principal() {
     try {
       const socle = await mesurerSocle();
       afficherMesuresSocle(socle);
-      const v = await envoyer("socle", socle, true);
+      let v = await envoyer("socle", socle);
       afficherVerdicts(v);
+      const geo = mesurerGeo();
+      v = await envoyer("geo", geo, true);
+      afficherVerdicts(v);
+      afficherFicheIP(v.fiche_ip, geo);
       afficherFinal(v);
     } catch (e) {
       afficherFinal(null, nomErreur(e));

@@ -29,6 +29,13 @@ MOT_DE_PASSE = _env("MOT_DE_PASSE")
 UTILISATEUR = _env("UTILISATEUR", "bastien")
 DELAI_JS = float(_env("DELAI_JS", "30"))
 
+# Lot 2 : pays attendu pour l'IP (abonné mobile français), écart d'horloge toléré, clé
+# proxycheck.io facultative (sans clé : 100 requêtes par jour, réponses gardées 24 h par IP).
+PAYS_ATTENDU = _env("PAYS_ATTENDU", "FR").upper()
+ECART_HORLOGE_MAX_S = float(_env("ECART_HORLOGE_MAX_S", "60"))
+PROXYCHECK_CLE = _env("PROXYCHECK_CLE")
+MISES_A_JOUR = _env("MISES_A_JOUR", "1") == "1"      # liste Tor et DB-IP téléchargées par le service
+
 # Un passage ne reçoit plus de mesures au-delà de ce délai après son ouverture (s).
 DUREE_MAX_PASSAGE = 3600
 

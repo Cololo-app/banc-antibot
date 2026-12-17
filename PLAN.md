@@ -1,4 +1,7 @@
-# Banc anti-bot : plan en lots (17/12/2026, à valider par Bastien)
+# Banc anti-bot : plan en lots (validé par Bastien le 17/12/2026)
+
+> **Avancement** : lot 1 en ligne le 17/12 (A5, A6, H1) ; lot 2 en ligne le 17/12 (A1 à A4).
+> Recette au vert (8 contrôles), MCP Camoucat : « Passe pour un humain », anonymat 6/6.
 
 Une page de test qui dit si un navigateur passe pour un humain derrière nos
 proxys mobiles, sur deux axes :
