@@ -10,7 +10,7 @@ from starlette.testclient import TestClient
 from banc import app as module_app
 from tests.outils import (EN_TETES_RESSOURCES, FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, IP_VPS, UA_FIREFOX, avis, SIGNAUX_DNS,
                           automatisation_ok, candidat, comportement_humain, empreinte_windows, geo_paris, identite_firefox,
-                          signaux_webrtc)
+                          reseau_ok, signaux_webrtc)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -59,7 +59,7 @@ def mesures(client, ident, ip=IP_FREE, geo=None):
     charger_ressources(client, ident, ip)
     for groupe, donnees in (("socle", SOCLE_OK), ("identite", identite_firefox()), ("empreinte", empreinte_windows()),
                             ("automatisation", automatisation_ok()), ("webrtc", signaux_webrtc(candidat(adresse=ip))),
-                            ("dns", SIGNAUX_DNS), ("comportement", comportement_humain())):
+                            ("dns", SIGNAUX_DNS), ("reseau", reseau_ok(ip)), ("comportement", comportement_humain())):
         r = client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(ip),
                         json={"groupe": groupe, "donnees": donnees})
         assert r.status_code == 200, r.text
@@ -95,6 +95,8 @@ class PageEtMesures(unittest.TestCase):
         self.assertIn("Mesures en cours", r.text)
         self.assertEqual(r.headers["cache-control"], "no-store")
         self.assertIn("default-src 'self'", r.headers["content-security-policy"])
+        self.assertIn("https://engine.proxydetect.live", r.headers["content-security-policy"])
+        self.assertIn('id="net-tls"', r.text)
         p = module_app.base.lire(ident)
         self.assertEqual(p["ip"], IP_FREE)
         self.assertEqual(p["etiquette"], "essai")
@@ -111,7 +113,7 @@ class PageEtMesures(unittest.TestCase):
         _, ident = self.ouvrir()
         v = mesures(self.client, ident)
         self.assertEqual(v["statut"], "humain", v)
-        self.assertEqual(v["resume_niveaux"], "Anonymat 10/10 · Humanisation 15/15")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 12/12 · Humanisation 16/16")
         self.assertEqual(v["fiche_ip"]["proxycheck"]["type"], "Wireless")
         self.assertEqual(set(v["fiche_ip"]["ressources"]), set(EN_TETES_RESSOURCES))
         self.assertLess(abs(v["fiche_ip"]["horloge_ecart_ms"]), 5000)

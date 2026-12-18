@@ -267,6 +267,17 @@ def observer_webrtc(p: dict[str, Any], donnees: dict[str, Any]) -> dict[str, Any
             "leurre": stun.LEURRE, "annoncees_pour_le_leurre": annoncees}
 
 
+def observer_reseau(donnees: dict[str, Any]) -> dict[str, Any]:
+    """Fiches des adresses vues par Cloudflare (trace) et par proxydetect.live (A6, A12)."""
+    sortie = {}
+    for cle in ("trace", "proxydetect"):
+        bloc = donnees.get(cle)
+        ip = str(bloc.get("ip") or "") if isinstance(bloc, dict) else ""
+        if ip and ip not in sortie and (regles.adresse_publique(ip) or regles.adresse_surveillee(ip)):
+            sortie[ip] = _fiche_courte(ip)
+    return sortie
+
+
 def observer_dns(donnees: dict[str, Any]) -> list[dict[str, Any]]:
     resolveurs = donnees.get("resolveurs") if isinstance(donnees.get("resolveurs"), dict) else {}
     sortie = []
@@ -350,6 +361,8 @@ async def recevoir_signaux(request: Request) -> Response:
         observations["reseau_webrtc"] = observer_webrtc(p, donnees)
     elif groupe == "dns":
         observations["resolveurs"] = observer_dns(donnees)
+    elif groupe == "reseau":
+        observations["reseau_ips"] = observer_reseau(donnees)
     fin = bool(message.get("fin"))
     if fin:
         await attendre_fiche_ip(ident)
@@ -482,7 +495,7 @@ async def robots(request: Request) -> Response:
 
 ENTETES_SECURITE = [
     (b"content-security-policy",
-     b"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://*.ipleak.net; "
+     b"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://*.ipleak.net https://engine.proxydetect.live; "
      b"worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-content-type-options", b"nosniff"),

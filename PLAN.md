@@ -1,7 +1,8 @@
 # Banc anti-bot : plan en lots (validé par Bastien le 17/12/2026)
 
-> **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lots 6 et 7 le 18/12 (H7 à
-> H10, C1 à C5).
+> **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lots 6 à 8 le 18/12 (H7 à
+> H11, C1 à C5, A11, A12). Le service TCP d'incolumitas s'appelle désormais proxydetect.live (même
+> auteur) : son test passif sans clé sert à A11 et A12.
 > Recette du 18/12 (lot 7) : 10 contrôles OK, 1 à surveiller (le MCP), 0 en échec. **Le MCP Camoucat
 > n'est plus repéré que par C3** : il fait défiler la page par `window.scrollTo`, sans molette
 > (24 critères mesurés, 23 réussis ; voir « Constats »).

@@ -384,3 +384,34 @@ export function afficherComportement(r) {
   remplir("comp-fabriques", nf.length ? nf.map(([t, n]) => `${t} ×${n}`).join(", ") + " (isTrusted faux)" : "aucun (tous les événements viennent du navigateur)");
   dessinerTrajectoire(r);
 }
+
+// ---------------------------------------------------------------------------------------
+// Réseau (A11, A12, H11) : TLS vu par Cloudflare, SYN TCP et latences vus par proxydetect
+// ---------------------------------------------------------------------------------------
+export function afficherReseau(r) {
+  const tr = r.trace || {};
+  remplir("net-tls", tr.erreur ? `trace de Cloudflare illisible : ${tr.erreur}` : `${texte(tr.tls)} · ${texte(tr.http)} · ` +
+    `échange de clés ${texte(tr.kex)}${/MLKEM|Kyber/i.test(tr.kex || "") ? " (hybride post-quantique)" : ""} · ` +
+    `SNI ${tr.sni === "encrypted" ? "chiffré (ECH)" : texte(tr.sni)} · vu par Cloudflare (${texte(tr.colo)}) depuis ${texte(tr.ip)}`);
+  const pd = r.proxydetect || {};
+  if (pd.erreur) {
+    ["net-tcp", "net-latences", "net-avis"].forEach((id) => remplir(id, `proxydetect.live injoignable : ${pd.erreur}`));
+    return;
+  }
+  const t = pd.tests || {};
+  const syn = (t.tcpip_fp && t.tcpip_fp.info) || {};
+  const scores = Object.entries(syn.avg_score_os_class || {}).sort((a, b) => b[1] - a[1])
+    .map(([os, s]) => `${os} ${virgule(s, 1)}`).join(", ");
+  const fp = syn.fp || {};
+  remplir("net-tcp", !t.tcpip_fp ? "pas de mesure" : `ressemble à ${texte(syn.tcpIpHighestOs)} (${scores}) · annoncé : ` +
+    `${texte(syn.userAgentOs)} · probabilité de relais ${virgule(syn.relayProbability, 3)}` +
+    (fp.ttl ? ` · TTL ${fp.ttl}, fenêtre ${fp.fenetre}, options ${fp.options}` : ""));
+  const tls = (t.tls_rtt && t.tls_rtt.info) || {};
+  const h2 = (t.h2_ping && t.h2_ping.info) || {};
+  const verdict = (v) => ({ direct: "direct", suspicious: "douteux", proxy: "RELAIS" }[v] || texte(v));
+  remplir("net-latences", `aller-retour TCP ${virgule(tls.tcpRtt ?? h2.tcpRtt, 1)} ms · poignée de main TLS ` +
+    `${virgule(tls.tlsMs, 1)} ms (${verdict(tls.verdict)}) · PING HTTP/2 ${virgule(h2.h2Med, 1)} ms, rapport ` +
+    `${virgule(h2.ratio, 2)} pour un seuil de ${virgule(h2.threshold, 1)} (${verdict(h2.verdict)})`);
+  remplir("net-avis", `${pd.proxy ? pd.proxy.avis : "?"} · ${pd.vpn ? pd.vpn.avis : "?"} · adresse vue : ${texte(pd.ip)}` +
+    (pd.client && pd.client.menaces && pd.client.menaces.length ? ` · menaces : ${pd.client.menaces.join(", ")}` : ""));
+}

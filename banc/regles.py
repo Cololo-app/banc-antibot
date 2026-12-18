@@ -22,7 +22,7 @@ from .fuseaux import canonique, decalage_js_attendu, fuseaux_du_pays
 from .navigateur import (OSCPU_FIREFOX, PLATEFORMES, PLATEFORMES_CH, PRODUCT_SUB, VENDORS, decoder,
                          majeure)
 
-VERSION = 7
+VERSION = 8
 
 REUSSI, ECHEC, NON_MESURE, EN_ATTENTE = "reussi", "echec", "non_mesure", "en_attente"
 AXES = (("anonymat", "Anonymat"), ("humanisation", "Humanisation"))
@@ -144,6 +144,13 @@ def a6_adresses_surveillees(p: dict[str, Any], quand: datetime) -> tuple[str, st
         nom = _surveillee(x.get("ip", ""))
         if nom:
             vues.append(f"la résolution DNS passe par « {nom} » ({x['ip']})")
+    reseau = (p.get("signaux") or {}).get("reseau")
+    if isinstance(reseau, dict):
+        for temoin, cle in (("Cloudflare (trace TLS)", "trace"), ("proxydetect.live", "proxydetect")):
+            adresse = str((reseau.get(cle) or {}).get("ip") or "") if isinstance(reseau.get(cle), dict) else ""
+            nom = _surveillee(adresse)
+            if nom and adresse != p["ip"]:
+                vues.append(f"{temoin} voit la connexion venir de « {nom} » ({adresse})")
     for fichier, r in ((p.get("serveur") or {}).get("ressources") or {}).items():
         nom = _surveillee(str(r.get("ip") or ""))
         if nom and r["ip"] != p["ip"]:
@@ -1163,6 +1170,155 @@ def c5_frappe(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
                     f"rythme variable (variation {_nombre(_variation(intervalles), 2)}).")
 
 
+# --------------------------------------------------------------------------------------------
+# Lot 8 : réseau. Derrière Cloudflare, notre serveur ne voit ni le TLS ni le TCP : la trace de
+# Cloudflare (/cdn-cgi/trace) et le test passif de proxydetect.live les voient à sa place.
+# --------------------------------------------------------------------------------------------
+GROUPES_SYSTEME = {"Windows": "Windows", "macOS": "Apple", "iOS": "Apple", "iPadOS": "Apple",
+                   "Linux": "Linux", "Android": "Linux", "ChromeOS": "Linux"}
+GROUPES_ZARDAXT = {"Windows": "Windows", "Mac OS": "Apple", "iOS": "Apple", "Linux": "Linux"}
+NOMS_GROUPES = {"Windows": "Windows", "Apple": "macOS ou iOS", "Linux": "Linux ou Android"}
+SEUIL_RELAIS = 0.8          # seuil du modèle de Zardaxt (incolumitas, proxydetect.live)
+HYBRIDE = re.compile(r"MLKEM|Kyber", re.I)
+
+
+def _reseau(p: dict[str, Any]) -> Optional[dict[str, Any]]:
+    r = (p.get("signaux") or {}).get("reseau")
+    return r if isinstance(r, dict) else None
+
+
+def _proxydetect(p: dict[str, Any]) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """(mesures de proxydetect.live, raison de leur absence)."""
+    r = _reseau(p) or {}
+    pd = r.get("proxydetect")
+    if not isinstance(pd, dict):
+        return None, "proxydetect.live n'a pas répondu"
+    if pd.get("erreur"):
+        return None, f"proxydetect.live injoignable ({str(pd['erreur'])[:60]})"
+    return pd, None
+
+
+def _ms(x: Any) -> str:
+    """Millisecondes : une décimale sous 100 ms si elle n'est pas nulle (48,2 ; 49 ; 140)."""
+    if isinstance(x, (int, float)) and x < 100 and round(x, 1) != round(x):
+        return _nombre(x, 1)
+    return _nombre(x)
+
+
+def a11_syn_tcp(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    if not _reseau(p):
+        return _attente_js(p, quand, "l'empreinte TCP (proxydetect.live)")
+    pd, absent = _proxydetect(p)
+    if not pd:
+        return NON_MESURE, absent[:1].upper() + absent[1:] + "."
+    syn = (((pd.get("tests") or {}).get("tcpip_fp") or {}).get("info") or {})
+    scores = syn.get("avg_score_os_class") if isinstance(syn.get("avg_score_os_class"), dict) else {}
+    if not scores:
+        return NON_MESURE, "proxydetect.live n'a pas vu le SYN de cette connexion."
+    d = decoder(p.get("user_agent"))
+    annonce = GROUPES_SYSTEME.get(d["systeme"] or "")
+    if not annonce:
+        return NON_MESURE, f"Système annoncé inconnu ({d['systeme'] or 'aucun'}) : rien à comparer."
+    groupes: dict[str, float] = {}
+    for os_, score in scores.items():
+        g = GROUPES_ZARDAXT.get(os_)
+        if g and isinstance(score, (int, float)):
+            groupes[g] = max(groupes.get(g, 0.0), float(score))
+    if not groupes:
+        return NON_MESURE, "Scores du SYN illisibles."
+    vu = max(groupes, key=groupes.get)
+    detail_scores = ", ".join(f"{NOMS_GROUPES[g]} {_nombre(s, 1)}" for g, s in sorted(groupes.items(), key=lambda x: -x[1]))
+    relais = syn.get("relayProbability")
+    problemes = []
+    if vu != annonce:
+        problemes.append(f"le SYN TCP ressemble à {NOMS_GROUPES[vu]}, pas à {d['systeme']} annoncé ({detail_scores})")
+    # Le modèle de relais est fiable pour Windows et Apple ; il prend des Linux directs pour des relais.
+    if annonce != "Linux" and isinstance(relais, (int, float)) and relais >= SEUIL_RELAIS:
+        problemes.append(f"probabilité de relais {_nombre(relais, 2)} (seuil {_nombre(SEUIL_RELAIS, 1)}) : le SYN ne vient pas "
+                         "de la machine du navigateur")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    note_relais = (f" ; probabilité de relais {_nombre(relais, 3)}" if isinstance(relais, (int, float)) else "")
+    if annonce == "Linux":
+        note_relais += " (non jugée pour Linux et Android : le modèle s'y trompe)"
+    return REUSSI, f"SYN TCP de {NOMS_GROUPES[vu]}, comme le User-Agent ({detail_scores}){note_relais}."
+
+
+def a12_relais(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    if not _reseau(p):
+        return _attente_js(p, quand, "les latences (proxydetect.live)")
+    pd, absent = _proxydetect(p)
+    if not pd:
+        return NON_MESURE, absent[:1].upper() + absent[1:] + "."
+    tests = pd.get("tests") or {}
+    tls = tests.get("tls_rtt") if isinstance(tests.get("tls_rtt"), dict) else {}
+    h2 = tests.get("h2_ping") if isinstance(tests.get("h2_ping"), dict) else {}
+    if not tls and not h2:
+        return NON_MESURE, "proxydetect.live n'a pas mesuré les latences."
+    ti, hi = tls.get("info") or {}, h2.get("info") or {}
+    tcp = ti.get("tcpRtt", hi.get("tcpRtt"))
+    problemes = []
+    if tls.get("is_proxy") is True:
+        problemes.append(f"poignée de main TLS en {_ms(ti.get('tlsMs'))} ms pour un aller-retour TCP de {_ms(tcp)} ms "
+                         f"(rapport {_nombre(ti.get('ratio'), 2)}) : le TCP s'arrête à un relais")
+    if h2.get("is_proxy") is True:
+        problemes.append(f"PING HTTP/2 en {_ms(hi.get('h2Med'))} ms pour un aller-retour TCP de {_ms(tcp)} ms (rapport "
+                         f"{_nombre(hi.get('ratio'), 2)}, seuil {_nombre(hi.get('threshold'), 1)}) : le TCP s'arrête à un relais")
+    ip_tiers = str(pd.get("ip") or "")
+    autres = ((p.get("serveur") or {}).get("reseau_ips") or {})
+    if ip_tiers and ip_tiers != p["ip"] and adresse_publique(p["ip"]):
+        f, autre = _fiche(p), autres.get(ip_tiers) or {}
+        if not meme_operateur(f.get("as"), autre.get("as"), f.get("operateur"), autre.get("operateur")):
+            problemes.append(f"proxydetect.live voit l'adresse {ip_tiers} ({autre.get('operateur') or 'opérateur inconnu'}), "
+                             f"notre serveur {p['ip']} : les requêtes ne sortent pas toutes par le même chemin")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    avis = (pd.get("proxy") or {}).get("avis")
+    mesures = []
+    if hi:
+        mesures.append(f"PING HTTP/2 en {_ms(hi.get('h2Med'))} ms pour un aller-retour TCP de {_ms(tcp)} ms (rapport "
+                       f"{_nombre(hi.get('ratio'), 2)})")
+    if ti:
+        mesures.append(f"poignée de main TLS en {_ms(ti.get('tlsMs'))} ms")
+    return REUSSI, ("Aucun relais visible aux latences : " + " ; ".join(mesures)
+                    + (f" (avis général de proxydetect.live : {avis})" if avis else "") + ".")
+
+
+def _version_moteur(ua: str, motif: str) -> Optional[int]:
+    m = re.search(motif, ua or "")
+    return int(m.group(1)) if m else None
+
+
+def h11_tls(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    r = _reseau(p)
+    if not r:
+        return _attente_js(p, quand, "la trace TLS de Cloudflare")
+    tr = r.get("trace") if isinstance(r.get("trace"), dict) else {}
+    if tr.get("erreur") or not tr.get("tls"):
+        return NON_MESURE, f"Trace de Cloudflare illisible ({str(tr.get('erreur') or 'vide')[:60]})."
+    ua = p.get("user_agent") or ""
+    d = decoder(ua)
+    problemes = []
+    if tr["tls"] != "TLSv1.3":
+        problemes.append(f"{tr['tls']} au lieu de TLS 1.3, que tout navigateur récent négocie")
+    http = tr.get("http") or ""
+    if http not in ("http/2", "http/3"):
+        problemes.append(f"{http or 'version HTTP inconnue'} au lieu de HTTP/2 ou HTTP/3")
+    kex = tr.get("kex") or ""
+    chrome, firefox = _version_moteur(ua, r"Chrome/(\d+)"), _version_moteur(ua, r"Firefox/(\d+)")
+    hybride_attendu = (d["moteur"] == "Blink" and chrome is not None and chrome >= 124) or \
+                      (d["moteur"] == "Gecko" and firefox is not None and firefox >= 145)
+    if hybride_attendu and not HYBRIDE.search(kex):
+        problemes.append(f"échange de clés {kex or 'inconnu'}, alors que {d['navigateur']} {majeure(d['version'])} négocie "
+                         "X25519MLKEM768 (hybride post-quantique) : la connexion TLS ne vient pas de ce navigateur "
+                         "(bibliothèque TLS d'un robot, ou logiciel qui déchiffre le HTTPS)")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    sni = {"encrypted": "chiffré (ECH)", "plaintext": "en clair"}.get(tr.get("sni") or "", tr.get("sni") or "?")
+    return REUSSI, (f"TLS 1.3, {http.upper().replace('HTTP/', 'HTTP/')}, échange de clés {kex or '?'}"
+                    + (" (hybride post-quantique)" if HYBRIDE.search(kex) else "") + f" ; SNI {sni}.")
+
+
 # Ordre d'affichage dans la boîte de synthèse.
 CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("A1", "anonymat", "IP d'un opérateur mobile", a1_ip_mobile),
@@ -1175,6 +1331,8 @@ CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("A8", "anonymat", "WebRTC répond comme chez un abonné", a8_webrtc_comme_un_abonne),
     ("A9", "anonymat", "DNS : aucune résolution par nos serveurs", a9_dns_sans_fuite),
     ("A10", "anonymat", "DNS : résolveur de l'opérateur", a10_dns_operateur),
+    ("A11", "anonymat", "SYN TCP du système annoncé", a11_syn_tcp),
+    ("A12", "anonymat", "Aucun relais visible aux latences", a12_relais),
     ("H1", "humanisation", "JavaScript, cookies et stockage acceptés", h1_navigateur_actif),
     ("H2", "humanisation", "User-Agent cohérent", h2_user_agent),
     ("H3", "humanisation", "Aucun mensonge détectable", h3_mensonges),
@@ -1185,6 +1343,7 @@ CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("H8", "humanisation", "Aucun indice de navigateur sans affichage", h8_sans_affichage),
     ("H9", "humanisation", "BotD et fpscanner : pas un robot", h9_detecteurs_libres),
     ("H10", "humanisation", "Ressources chargées comme un navigateur", h10_ressources),
+    ("H11", "humanisation", "TLS et HTTP d'un navigateur récent", h11_tls),
     ("C1", "humanisation", "Page visible et au premier plan", c1_premier_plan),
     ("C2", "humanisation", "Souris : trajets humains", c2_souris),
     ("C3", "humanisation", "Défilement à la molette ou au clavier", c3_defilement),

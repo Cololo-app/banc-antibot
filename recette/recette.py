@@ -8,11 +8,12 @@ clients : un client sans JavaScript, le Chrome du hub sans fenêtre, et le MCP C
 un modem Free (connecteur « Navigateur + proxy », appelé sur 127.0.0.1:8110). Chaque lot ajoute
 ses contrôles. Résultat dans var/recette/derniere.json.
 
-Attendus (lots 1 à 7) :
+Attendus (lots 1 à 8) :
 - client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript), H2 (User-Agent
   de robot), H10 (aucune ressource chargée), A1 (IP d'hébergeur OVH) et A6 (hub) ;
-- Chrome du hub sans fenêtre : H1, A5, A8, H3, H5 et H10 réussis (un vrai Chrome ne ment pas,
-  n'ajoute pas de bruit, charge ses ressources, et notre STUN voit son UDP), A1, A6, A9 (DNS résolu
+- Chrome du hub sans fenêtre : H1, A5, A8, H3, H5, H10, A11 et H11 réussis (un vrai Chrome ne ment
+  pas, n'ajoute pas de bruit, charge ses ressources, envoie un SYN Linux comme son User-Agent,
+  négocie TLS 1.3 avec un échange de clés hybride, et notre STUN voit son UDP), A1, A6, A9 (DNS résolu
   par OVH), H2 (« HeadlessChrome »), H7 (webdriver, protocole CDP), H8 (pas de barre d'onglets,
   carte SwiftShader) et H9 (BotD et fpscanner) en échec ; puis il lit la page par un script
   (page.evaluate) : les pièges doivent nommer Playwright dans H7 ; puis il agit comme un robot
@@ -243,7 +244,7 @@ def chrome_du_hub(etiquette: str) -> None:
     texte = asyncio.run(lancer())
     p = attendre_passage(etiquette)
     h7 = detail(p["id"]).get("H7", {}).get("detail", "")
-    sains = {"H1", "A5", "A8", "H3", "H5", "H10", "C1"}
+    sains = {"H1", "A5", "A8", "H3", "H5", "H10", "C1", "A11", "H11"}
     attendus = {"A1", "A6", "A9", "H2", "H7", "H8", "H9", "C2", "C3", "C4", "C5"}
     attendu = not (sains & set(p["echecs"])) and attendus <= set(p["echecs"]) and "script de Playwright" in h7
     noter("Chrome du hub sans fenêtre", OK if attendu else ECHEC,

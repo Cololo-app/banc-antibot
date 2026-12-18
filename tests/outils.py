@@ -230,3 +230,31 @@ def comportement_humain(**changes):
     for cle, valeur in changes.items():
         c[cle] = {**c[cle], **valeur} if isinstance(valeur, dict) and isinstance(c.get(cle), dict) else valeur
     return c
+
+
+# --- Réseau d'un abonné Free sous Windows (lot 8) ------------------------------------------------
+def reseau_ok(ip=IP_FREE, **changes):
+    """Trace de Cloudflare et test passif de proxydetect.live : SYN Windows, latences directes."""
+    r = {
+        "trace": {"ip": ip, "http": "http/2", "tls": "TLSv1.3", "kex": "X25519MLKEM768", "sni": "plaintext",
+                  "colo": "CDG", "loc": "FR", "uag": UA_FIREFOX, "duree_ms": 90},
+        "proxydetect": {
+            "ip": ip, "fini": True, "en_attente": [], "duree_ms": 1400,
+            "tests": {
+                "tcpip_fp": {"is_proxy": False, "is_vpn": None, "info": {
+                    "avg_score_os_class": {"Windows": 15.0, "Linux": 4.7, "Mac OS": 3.1, "iOS": 2.0},
+                    "tcpIpHighestOs": "Windows", "userAgentOs": "Windows", "relayProbability": 0.0009,
+                    "fp": {"ttl": 116, "fenetre": 64240, "options": "M1460,N,W8,N,N,S,", "mss": 1460}}},
+                "tls_rtt": {"is_proxy": False, "is_vpn": None, "info": {"tcpRtt": 48.2, "tlsMs": 140.3, "ratio": 2.91,
+                                                                        "verdict": "direct", "proto": "TLSv1.3"}},
+                "h2_ping": {"is_proxy": False, "is_vpn": None, "info": {"tcpRtt": 48.2, "h2Med": 49.0, "ratio": 1.02,
+                                                                        "threshold": 1.8, "verdict": "direct", "alpn": "h2"}},
+            },
+            "proxy": {"est": False, "score": 10, "avis": "10/100 - Very likely not a Proxy"},
+            "vpn": {"est": False, "score": 0, "avis": "0/100 - Very likely not a VPN"},
+            "client": {"menaces": []}, "ipapi": {"asn": 51207, "org": "Free Mobile SAS", "type": "isp"},
+        },
+    }
+    for cle, valeur in changes.items():
+        r[cle] = {**r[cle], **valeur} if isinstance(valeur, dict) and isinstance(r.get(cle), dict) else valeur
+    return r

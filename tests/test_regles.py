@@ -9,7 +9,8 @@ from banc.base import maintenant
 from banc.ip import classer_as
 from tests.outils import (FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, IP_VPS, LEURRE, UA_CHROME, UA_FIREFOX, avis,
                           automatisation_ok, comportement_humain, empreinte_windows, FICHE_GOOGLE, SIGNAUX_DNS, candidat,
-                          geo_paris, identite_chrome, identite_firefox, observations, ressources_ok, signaux_webrtc, trait)
+                          geo_paris, identite_chrome, identite_firefox, observations, reseau_ok, ressources_ok, signaux_webrtc,
+                          trait)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -23,7 +24,7 @@ def passage(ip=IP_FREE, en_tetes=None, signaux=None, cookie_retour=True, age_s=1
     if signaux is None:
         signaux = {"socle": SOCLE_OK, "identite": identite_firefox(), "empreinte": empreinte_windows(),
                    "automatisation": automatisation_ok(), "webrtc": signaux_webrtc(), "dns": SIGNAUX_DNS,
-                   "comportement": comportement_humain(), "geo": geo_paris()}
+                   "comportement": comportement_humain(), "reseau": reseau_ok(ip), "geo": geo_paris()}
     if ressources == "defaut":
         ressources = ressources_ok(ip) if signaux else {}
     serveur = {"cookie_retour": cookie_retour, "ip_info": fiche if fiche is not None else dict(FICHE_FREE, ip=ip),
@@ -249,7 +250,7 @@ class Synthese(unittest.TestCase):
         v = regles.evaluer(passage())
         self.assertEqual(v["statut"], "humain", v["echecs"])
         self.assertEqual(v["libelle"], "Passe pour un humain")
-        self.assertEqual(v["resume_niveaux"], "Anonymat 10/10 · Humanisation 15/15")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 12/12 · Humanisation 16/16")
 
     def test_en_cours(self):
         self.assertEqual(regles.evaluer(passage(age_s=1, signaux={}, fin=False))["statut"], "en_cours")
@@ -259,7 +260,7 @@ class Synthese(unittest.TestCase):
                                    age_s=40, signaux={}, fin=False, ua="python-httpx/0.29.0"))
         self.assertEqual(v["statut"], "robot")
         self.assertEqual(v["echecs"], ["A1", "A6", "H1", "H2", "H10"])
-        self.assertIn("18 non mesurés", v["resume_niveaux"])     # A3, A4, A7 à A10, H3 à H9, C1 à C5
+        self.assertIn("21 non mesurés", v["resume_niveaux"])     # A3, A4, A7 à A12, H3 à H9, H11, C1 à C5
 
     def test_regle_en_erreur_ne_casse_pas_la_synthese(self):
         p = passage()
@@ -897,3 +898,104 @@ class C5Frappe(unittest.TestCase):
         p = avec_comportement(frappe={"touches": 10, "appuis_ms": [60, 61, 60, 62, 60, 61],
                                       "intervalles_ms": [100, 101, 100, 102, 100, 101, 100, 100, 101]})
         self.assertIn("rythme de métronome", detail(p, "C5"))
+
+
+# --------------------------------------------------------------------------------------------
+# Lot 8 : réseau (trace de Cloudflare, proxydetect.live)
+# --------------------------------------------------------------------------------------------
+def avec_reseau(reseau, ua=UA_FIREFOX, ip=IP_FREE, **kw):
+    p = passage(ua=ua, ip=ip, **kw)
+    p["signaux"]["reseau"] = reseau
+    return p
+
+
+def syn(scores, relais=0.001, plus_haut=None):
+    return {"is_proxy": False, "info": {"avg_score_os_class": scores, "tcpIpHighestOs": plus_haut,
+                                        "userAgentOs": "Windows", "relayProbability": relais}}
+
+
+class A11SynTcp(unittest.TestCase):
+    def test_windows_comme_annonce(self):
+        v = critere(passage(), "A11")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("SYN TCP de Windows", v["detail"])
+
+    def test_syn_linux_sous_un_user_agent_windows(self):
+        pd = reseau_ok()["proxydetect"]
+        pd["tests"]["tcpip_fp"] = syn({"Linux": 13.56, "Windows": 6.8, "Mac OS": 5.76, "iOS": 4.8}, relais=0.9787)
+        d = detail(avec_reseau(reseau_ok(proxydetect=pd)), "A11")
+        self.assertIn("ressemble à linux ou android, pas à windows annoncé", d)
+        self.assertIn("probabilité de relais 0,98", d)
+
+    def test_relais_non_juge_pour_linux(self):
+        ua_linux = "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0"
+        pd = reseau_ok()["proxydetect"]
+        pd["tests"]["tcpip_fp"] = syn({"Linux": 13.56, "Windows": 6.8, "Mac OS": 5.76, "iOS": 4.8}, relais=0.9858)
+        v = critere(avec_reseau(reseau_ok(proxydetect=pd), ua=ua_linux), "A11")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("non jugée pour Linux et Android", v["detail"])
+
+    def test_mac_et_ios_comptent_ensemble(self):
+        ua_mac = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                  "Version/26.1 Safari/605.1.15")
+        pd = reseau_ok()["proxydetect"]
+        pd["tests"]["tcpip_fp"] = syn({"iOS": 14.1, "Mac OS": 13.9, "Windows": 4.0, "Linux": 3.0})
+        self.assertEqual(critere(avec_reseau(reseau_ok(proxydetect=pd), ua=ua_mac), "A11")["statut"], regles.REUSSI)
+
+    def test_proxydetect_injoignable(self):
+        v = critere(avec_reseau(reseau_ok(proxydetect={"erreur": "pas de réponse en 9 s"})), "A11")
+        self.assertEqual(v["statut"], regles.NON_MESURE)
+        self.assertIn("injoignable", v["detail"])
+
+
+class A12Relais(unittest.TestCase):
+    def test_direct(self):
+        v = critere(passage(), "A12")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("PING HTTP/2 en 49 ms pour un aller-retour TCP de 48,2 ms", v["detail"])
+
+    def test_relais_vu_aux_latences(self):
+        pd = reseau_ok()["proxydetect"]
+        pd["tests"]["h2_ping"] = {"is_proxy": True, "info": {"tcpRtt": 31.0, "h2Med": 96.0, "ratio": 3.1, "threshold": 1.8,
+                                                              "verdict": "proxy"}}
+        pd["tests"]["tls_rtt"] = {"is_proxy": True, "info": {"tcpRtt": 31.0, "tlsMs": 310.0, "ratio": 10.0, "verdict": "proxy"}}
+        d = detail(avec_reseau(reseau_ok(proxydetect=pd)), "A12")
+        self.assertIn("ping http/2 en 96 ms pour un aller-retour tcp de 31 ms (rapport 3,10, seuil 1,8)", d)
+        self.assertIn("poignée de main tls en 310 ms", d)
+
+    def test_autre_sortie_pour_un_site_tiers(self):
+        p = avec_reseau(reseau_ok(proxydetect={"ip": IP_HUB}))
+        p["serveur"]["reseau_ips"] = {IP_HUB: {"ip": IP_HUB, "as": 16276, "operateur": "OVH SAS", "pays_code": "FR"}}
+        self.assertIn(f"proxydetect.live voit l'adresse {IP_HUB} (ovh sas)", detail(p, "A12"))
+        self.assertIn("proxydetect.live voit la connexion venir de « hub »", detail(p, "A6"))
+
+    def test_ipv6_du_meme_operateur(self):
+        p = avec_reseau(reseau_ok(proxydetect={"ip": "2a0d:e487:1::1"}))
+        p["serveur"]["reseau_ips"] = {"2a0d:e487:1::1": {"as": 12322, "operateur": "Free SAS"}}
+        self.assertEqual(critere(p, "A12")["statut"], regles.REUSSI)
+
+
+class H11Tls(unittest.TestCase):
+    def test_firefox_recent(self):
+        v = critere(passage(), "H11")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("X25519MLKEM768 (hybride post-quantique)", v["detail"])
+
+    def test_bibliotheque_tls_d_un_robot(self):
+        p = avec_reseau(reseau_ok(trace={"kex": "X25519", "http": "http/1.1"}), ua=UA_CHROME)
+        d = detail(p, "H11")
+        self.assertIn("http/1.1 au lieu de http/2 ou http/3", d)
+        self.assertIn("échange de clés x25519, alors que chrome 142 négocie x25519mlkem768", d)
+
+    def test_tls_1_2(self):
+        self.assertIn("tlsv1.2 au lieu de tls 1.3", detail(avec_reseau(reseau_ok(trace={"tls": "TLSv1.2"})), "H11"))
+
+    def test_safari_sans_hybride_n_est_pas_juge(self):
+        ua = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+              "Version/18.6 Safari/605.1.15")
+        p = avec_reseau(reseau_ok(trace={"kex": "X25519", "http": "http/3"}), ua=ua)
+        self.assertEqual(critere(p, "H11")["statut"], regles.REUSSI)
+
+    def test_trace_illisible(self):
+        self.assertEqual(critere(avec_reseau(reseau_ok(trace={"erreur": "HTTP 403", "tls": None})), "H11")["statut"],
+                         regles.NON_MESURE)

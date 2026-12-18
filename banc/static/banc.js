@@ -6,13 +6,15 @@
  */
 import {
   afficherAutomatisation, afficherComportement, afficherDNS, afficherEmpreinte, afficherFicheIP, afficherFinal,
-  afficherIdentite, afficherMesuresSocle, afficherPieges, afficherRessources, afficherVerdicts, afficherWebRTC,
+  afficherIdentite, afficherMesuresSocle, afficherPieges, afficherReseau, afficherRessources, afficherVerdicts,
+  afficherWebRTC,
 } from "./affichage.js";
 import { mesurerAutomatisation } from "./mesures/automatisation.js";
 import { demarrerComportement, resumeComportement, versionComportement } from "./mesures/comportement.js";
 import { mesurerDNS } from "./mesures/dns.js";
 import { mesurerEmpreinte } from "./mesures/empreinte.js";
 import { mesurerGeo } from "./mesures/geo.js";
+import { mesurerReseau } from "./mesures/reseau.js";
 import { mesurerIdentite } from "./mesures/identite.js";
 import { mesurerSocle } from "./mesures/socle.js";
 import { mesurerWebRTC } from "./mesures/webrtc.js";
@@ -104,6 +106,7 @@ async function principal() {
     // WebRTC et DNS attendent des serveurs : lancés tout de suite, relevés à la fin.
     const promesseWebRTC = mesurerWebRTC(ID, document.body.dataset.stun);
     const promesseDNS = mesurerDNS();
+    const promesseReseau = mesurerReseau();
     const socle = await mesurerSocle();
     afficherMesuresSocle(socle);
     let v = await envoyer("socle", socle);
@@ -127,6 +130,10 @@ async function principal() {
     const dns = await promesseDNS;
     v = await envoyer("dns", dns);
     try { afficherDNS(dns, (v.fiche_ip || {}).resolveurs); } catch (e) { /* idem */ }
+    afficherVerdicts(v);
+    const reseau = await promesseReseau;
+    v = await envoyer("reseau", reseau);
+    try { afficherReseau(reseau); } catch (e) { /* idem */ }
     afficherVerdicts(v);
     const comportement = resumeComportement();
     v = await envoyer("comportement", comportement);

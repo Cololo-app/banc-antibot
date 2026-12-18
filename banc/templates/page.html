@@ -129,6 +129,17 @@
     <p class="note">Comme l'outil WebRTC Leak Test de Proxidize : la page demande son adresse publique aux serveurs STUN de Google et Cloudflare. Notre propre serveur STUN note en plus de quelle adresse part l'UDP, et répond une adresse leurre (203.0.113.77, réservée) : un navigateur qui réécrit les adresses qu'il annonce se trahit. Il ne relaie jamais rien. Les résolveurs DNS sont vus par ipleak.net, interrogé avec des noms tirés au hasard.</p>
   </section>
 
+  <section class="bloc" id="reseau">
+    <h2>Réseau : TLS, HTTP et TCP</h2>
+    <table class="fiche">
+      <tr><th>TLS et HTTP (Cloudflare)</th><td id="net-tls">pas encore de mesure</td></tr>
+      <tr><th>SYN TCP</th><td id="net-tcp">pas encore de mesure</td></tr>
+      <tr><th>Latences</th><td id="net-latences">pas encore de mesure</td></tr>
+      <tr><th>Avis de proxydetect.live</th><td id="net-avis">pas encore de mesure</td></tr>
+    </table>
+    <p class="note">Notre serveur est derrière Cloudflare : il ne voit ni le TLS ni le TCP du navigateur. La trace de Cloudflare (<code>/cdn-cgi/trace</code>) donne la version TLS, l'échange de clés et la version HTTP de la connexion. Le test passif de <a href="https://proxydetect.live/tcpip.html" rel="noopener">proxydetect.live</a> (auteur d'incolumitas), appelé par votre navigateur, compare le premier paquet TCP (SYN) au système annoncé et cherche un relais : à travers un proxy, le TCP s'arrête au proxy alors que le TLS et les PING HTTP/2 vont jusqu'au navigateur.</p>
+  </section>
+
   <section class="bloc" id="connexion">
     <h2>Connexion vue par le serveur</h2>
     <table class="fiche">

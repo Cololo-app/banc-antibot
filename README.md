@@ -29,7 +29,7 @@ un tiret gris quand la mesure n'a pas pu se faire (ni pour ni contre). Résultat
 anonymat et humanisation. Quand tout est mesuré, la page ajoute la ligne `#verdict-final`
 (attributs `data-statut` = `humain` ou `robot`, et `data-echecs`).
 
-Critères en place (lots 1 à 7) :
+Critères en place (lots 1 à 8) :
 
 | Code | Critère | Comment |
 |---|---|---|
@@ -43,6 +43,8 @@ Critères en place (lots 1 à 7) :
 | A8 | WebRTC répond comme chez un abonné | adresse publique trouvée par STUN, celle d'où part l'UDP vu par notre serveur ; muet, absent ou adresse réécrite = échec |
 | A9 | DNS : aucune résolution par nos serveurs | résolveurs vus par ipleak.net : aucun dans `BANC_ADRESSES_SURVEILLEES` ni dans nos AS (`BANC_AS_A_NOUS`, OVH) |
 | A10 | DNS : résolveur de l'opérateur | un résolveur du même opérateur que la connexion (Free fixe et mobile comptent ensemble, etc.) |
+| A11 | SYN TCP du système annoncé | premier paquet TCP de la connexion, vu par proxydetect.live (Zardaxt, auteur d'incolumitas) : son système le plus probable (Windows ; macOS et iOS ensemble ; Linux et Android ensemble) = celui du User-Agent ; probabilité de relais < 0,8 (jugée pour Windows et Apple seulement : le modèle prend des Linux directs pour des relais) |
+| A12 | Aucun relais visible aux latences | proxydetect.live : poignée de main TLS et PING HTTP/2 (qui vont jusqu'au navigateur) comparés à l'aller-retour TCP (qui s'arrête à un relais) ; même sortie (ou même opérateur) pour notre serveur et pour un site tiers |
 | H1 | JavaScript, cookies et stockage acceptés | cookie du serveur revenu, cookie JavaScript, localStorage, sessionStorage, IndexedDB ; sans JavaScript au bout de 30 s : échec |
 | H2 | User-Agent cohérent | robot déclaré (curl, HeadlessChrome…) ; en-tête = `navigator.userAgent` ; moteur réel (Gecko, Blink, WebKit, `eval.toString()`) = moteur annoncé ; `platform`, `oscpu`, `vendor`, `productSub` conformes ; Client Hints et Sec-CH-UA présents si et seulement si Chromium, et d'accord avec le User-Agent |
 | H3 | Aucun mensonge détectable | ~30 getters et fonctions sensibles natifs (texte `[native code]`, aussi vu depuis un iframe ; pas de `prototype` ; refus d'un faux objet) ; rien posé sur `navigator` ou `screen` ; iframe vierge et Worker identiques à la page |
@@ -53,6 +55,7 @@ Critères en place (lots 1 à 7) :
 | H8 | Aucun indice de navigateur sans affichage | fenêtre extérieure plus grande que la page (onglets, barre d'adresse) sur ordinateur ; pas de fenêtre nulle ni d'écran 800×600 ; notifications cohérentes ; carte graphique matérielle (ni SwiftShader, llvmpipe, VMware…) ; Client Hints sans « HeadlessChrome » ; plugins PDF présents (Chrome, Firefox) ; `window.chrome` présent sur Chrome |
 | H9 | BotD et fpscanner : pas un robot | deux détecteurs libres (licence MIT) hébergés ici, sans aucun envoi ailleurs : BotD 2.0.0 (18 détecteurs) et fpscanner 1.0.8 (21 règles) |
 | H10 | Ressources chargées comme un navigateur | feuille de style, image du titre et sa police, propres au passage (`/r/<passage>/…`, jamais en cache), chargées par le moteur du navigateur : bons `Sec-Fetch-Dest`, même User-Agent, même IP ; la favicon est notée, sans échec si elle arrive tard |
+| H11 | TLS et HTTP d'un navigateur récent | trace de Cloudflare (`/cdn-cgi/trace`) : TLS 1.3, HTTP/2 ou HTTP/3, échange de clés hybride post-quantique (X25519MLKEM768) pour Chrome ≥ 124 et Firefox ≥ 145 ; sinon la connexion TLS ne vient pas du navigateur annoncé (bibliothèque d'un robot, logiciel qui déchiffre le HTTPS) |
 | C1 | Page visible et au premier plan | la page a été visible et a eu le focus ; aucun événement de souris ou de clavier pendant qu'elle était cachée ; aucune touche sans focus |
 | C2 | Souris : trajets humains | aucun saut du curseur (150 px après une pause, 200 px d'un coup, avec les positions intermédiaires du navigateur) ; trajets d'au moins 8 positions et 150 px ni en ligne droite parfaite (écart < 0,75 px), ni en rafale (< 2 ms entre deux positions), ni à vitesse constante ; aucun mouvement = non mesuré |
 | C3 | Défilement à la molette ou au clavier | chaque défilement suit de moins d'1 s une molette, une touche, un toucher ou la souris (barre, sélection, clic du milieu) ; sinon c'est un script (`window.scrollTo`) ; aucun défilement = non mesuré |
@@ -94,6 +97,12 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
   jour. La page ne se recale jamais d'elle-même (`overflow-anchor: none`, pas de restauration
   du défilement) : un défilement vient du visiteur ou d'un script. Zone d'essai (bouton, champ)
   et dessin de la trajectoire en haut de la page.
+- `banc/static/mesures/reseau.js` (A11, A12, H11) : derrière Cloudflare, notre serveur ne voit ni
+  le TLS ni le TCP du visiteur. La page lit la trace de Cloudflare sur notre domaine
+  (`/cdn-cgi/trace`) et appelle le test passif de proxydetect.live
+  (`engine.proxydetect.live/nojs?json=1`, sans clé, CORS ouvert, environ 1,2 s) ; elle n'en garde
+  que les verdicts et les mesures. Le serveur note à qui sont les adresses vues par ces deux
+  témoins (A6, A12).
 - Ressources témoins (H10) : `/r/<passage>/style.css` (écrite à la volée), `image.png`,
   `police.woff` et `favicon.svg` (`banc/temoins/`, fabriquées par `deploy/fabriquer-temoins.py`,
   police dessinée pour le banc), servies sans cache ; le serveur note la première demande de
