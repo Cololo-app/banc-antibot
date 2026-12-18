@@ -1,4 +1,4 @@
-"""Garde du modem : le banc n'envoie le MCP que sur un modem permis (1 ou 5), jamais sur le 4 loué."""
+"""Garde du modem : le banc n'envoie le MCP que sur un modem libre (pas loué) et utilisable (Free)."""
 from tests import outils  # noqa: F401 — réglages avant banc.*
 
 import sys
@@ -20,26 +20,37 @@ class FauxClient:
         return self.etat
 
 
-def etat(modem):
-    return {"proxies": {"host": "10.66.0.2", "current_modem": modem, "modems": [1, 4], "loues_ecartes": []}}
+def etat(modem, loues=(), modems=(1, 4)):
+    return {"proxies": {"host": "10.66.0.2", "current_modem": modem, "modems": list(modems), "loues_ecartes": list(loues)}}
 
 
 class GardeModem(unittest.TestCase):
-    def test_modems_permis_par_defaut(self):
-        self.assertEqual(recette.MODEMS_PERMIS, frozenset({1, 5}))
-
-    def test_modem_1_permis(self):
+    def test_modem_libre(self):
         client = FauxClient(etat(1))
         self.assertIsNone(recette.garde_modem(client))
         self.assertEqual(client.appels, ["status"])
 
-    def test_modem_4_loue_refuse_meme_si_le_mcp_le_croit_libre(self):
-        raison = recette.garde_modem(FauxClient(etat(4)))
-        self.assertIn("modem 4", raison)
-        self.assertIn("permis : 1 ou 5", raison)
+    def test_modem_4_rendu_par_son_locataire(self):
+        # Le 18/12 : location du modem 4 finie à 08:05, le MCP y bascule à bon droit à 10:17.
+        self.assertIsNone(recette.garde_modem(FauxClient(etat(4))))
 
-    def test_modem_3_orange_refuse(self):
-        self.assertIn("modem 3", recette.garde_modem(FauxClient(etat(3))))
+    def test_modem_loue_refuse(self):
+        raison = recette.garde_modem(FauxClient(etat(4, loues=[4])))
+        self.assertIn("modem 4 : le modem 4 est loué à un client", raison)
+
+    def test_modem_hors_des_utilisables_refuse(self):
+        # L'Orange (3) n'est jamais parmi les modems utilisables du MCP (free_only).
+        self.assertIn("pas parmi les modems utilisables du MCP (1, 4)", recette.garde_modem(FauxClient(etat(3))))
+
+    def test_locations_inconnues(self):
+        sans = {"proxies": {"current_modem": 1, "modems": [1, 4]}}
+        self.assertIn("quels modems sont loués", recette.garde_modem(FauxClient(sans)))
+
+    def test_bascule_pendant_le_passage(self):
+        self.assertIsNone(recette.refus_apres_passage(FauxClient(etat(1)), 1))
+        self.assertIsNone(recette.refus_apres_passage(FauxClient(etat(1)), None))
+        self.assertIn("passé par le modem 5 : le modem 5 est loué",
+                      recette.refus_apres_passage(FauxClient(etat(1, loues=[5], modems=(1, 4, 5))), 5))
 
     def test_etat_illisible(self):
         self.assertIn("illisible", recette.garde_modem(FauxClient(erreur=RuntimeError("délai"))))

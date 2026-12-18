@@ -144,10 +144,11 @@ Discord (webhook `BANC_DISCORD_WEBHOOK` dans `.env`) au premier passage, quand u
 veille est rouge, ou quand le passage échoue ; sinon rien. Journal : `var/matin/journal.jsonl`.
 
 **Garde du modem** (recette comme passage du matin) : avant d'envoyer le MCP, le banc lit sur quel
-modem il travaille (outil `status`, qui ne touche pas au navigateur), et ne l'envoie que sur un
-modem permis : 1 ou 5 (`BANC_MODEMS_MCP` dans `.env`). Jamais sur le 4, loué à un client, ni sur le
-3 (Orange), même quand le MCP s'y rabat : pas de passage, et une alerte. Après le passage, le modem
-indiqué dans la réponse du MCP est vérifié aussi (il peut basculer pendant l'appel).
+modem il travaille et quels modems sont loués (outil `status`, qui ne touche pas au navigateur et
+relit les locations sur le Pi). Il ne l'envoie pas sur un modem loué à un client, ni hors de ses
+modems utilisables (l'Orange) : pas de passage, et une alerte. Pas de liste en dur, une location
+pouvant finir (le modem 4, rendu le 18/12 à 08:05). Après le passage, le modem indiqué dans la
+réponse du MCP est revérifié (il peut basculer pendant l'appel).
 
 ```bash
 bash /home/ubuntu/banc-antibot/deploy/installer-matin.sh                                   # minuteur

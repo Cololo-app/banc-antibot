@@ -70,10 +70,6 @@ def lire_env() -> dict[str, str]:
 ENV = lire_env()
 AUTH = ("bastien", ENV.get("BANC_MOT_DE_PASSE", ""))
 DELAI_JS = float(ENV.get("BANC_DELAI_JS", "30"))
-# Modems par lesquels le banc peut envoyer le MCP : 1 et 5, les modems Free des scrapers (brief de
-# Master Proxy, 17/12). Jamais le 4 (loué à un client) ni le 3 (Orange), même quand le MCP s'y croit
-# autorisé : le 18/12, le modem 1 tombé, il a basculé sur le 4, qu'il ne voyait pas loué.
-MODEMS_PERMIS = frozenset(int(x) for x in ENV.get("BANC_MODEMS_MCP", "1,5").split(",") if x.strip().isdigit())
 resultats: list[dict[str, str]] = []
 
 
@@ -448,21 +444,58 @@ def modem_de_la_reponse(reponse: Any) -> Optional[int]:
     return None
 
 
-def garde_modem(client: Any) -> Optional[str]:
-    """Pourquoi ne pas envoyer le MCP maintenant (None : il travaille sur un modem permis). Son outil
-    status ne touche pas au navigateur et répond même pendant un appel."""
+def _entier(x: Any) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def lire_parc(client: Any) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """Le parc vu par le MCP (outil status, qui ne touche pas au navigateur, répond même pendant un
+    appel et relit les locations sur le Pi) : modem en cours, modems utilisables (Free), modems loués."""
     try:
         etat = client.appeler("status", {})
     except Exception as e:  # noqa: BLE001
-        return f"état du MCP illisible ({type(e).__name__}) : on ne sait pas sur quel modem il travaille"
+        return None, f"état du MCP illisible ({type(e).__name__}) : on ne sait pas sur quel modem il travaille"
     proxies = (etat.get("proxies") if isinstance(etat, dict) else None) or {}
-    modem = proxies.get("current_modem") if isinstance(proxies, dict) else None
-    if not isinstance(modem, int) or isinstance(modem, bool):
-        return "le MCP ne dit pas sur quel modem il travaille (outil status)"
-    if modem not in MODEMS_PERMIS:
-        permis = " ou ".join(str(m) for m in sorted(MODEMS_PERMIS)) or "aucun"
-        return f"le MCP travaille sur le modem {modem}, que le banc ne doit pas utiliser (permis : {permis})"
+    proxies = proxies if isinstance(proxies, dict) else {}
+    modem, loues, utilisables = proxies.get("current_modem"), proxies.get("loues_ecartes"), proxies.get("modems")
+    if not _entier(modem):
+        return None, "le MCP ne dit pas sur quel modem il travaille (outil status)"
+    if not isinstance(loues, list) or not all(_entier(m) for m in loues):
+        return None, "le MCP ne dit pas quels modems sont loués (outil status)"
+    return {"modem": modem, "loues": set(loues),
+            "utilisables": [m for m in utilisables if _entier(m)] if isinstance(utilisables, list) else None}, None
+
+
+def refus_du_modem(modem: int, parc: dict[str, Any]) -> Optional[str]:
+    """Le modem que le banc ne doit pas faire servir au MCP : loué à un client (il ne lui appartient
+    plus), ou hors des modems utilisables du MCP (l'Orange, interdit aux scrapers)."""
+    if modem in parc["loues"]:
+        return f"le modem {modem} est loué à un client"
+    if parc["utilisables"] is not None and modem not in parc["utilisables"]:
+        return (f"le modem {modem} n'est pas parmi les modems utilisables du MCP "
+                f"({', '.join(map(str, parc['utilisables'])) or 'aucun'})")
     return None
+
+
+def garde_modem(client: Any) -> Optional[str]:
+    """Pourquoi ne pas envoyer le MCP maintenant (None : son modem est libre et utilisable).
+
+    Le MCP écarte déjà les modems loués (route d'état du Pi) ; le banc revérifie avec la même
+    source, sans liste en dur : un modem loué un jour peut être rendu (le 4, le 18/12 à 08:05)."""
+    parc, raison = lire_parc(client)
+    if raison:
+        return raison
+    refus = refus_du_modem(parc["modem"], parc)
+    return f"le MCP travaille sur le modem {parc['modem']} : {refus}" if refus else None
+
+
+def refus_apres_passage(client: Any, modem: Optional[int]) -> Optional[str]:
+    """Le MCP peut basculer pendant l'appel : le modem de sa réponse est revérifié."""
+    if modem is None:
+        return None
+    parc, _ = lire_parc(client)
+    refus = refus_du_modem(modem, parc) if parc else None
+    return f"le MCP est passé par le modem {modem} : {refus}" if refus else None
 
 
 @controle("passage réel du MCP Camoucat")
@@ -479,6 +512,7 @@ def passage_mcp(etiquette: str) -> None:
     reponse = client.appeler("scrape", {"urls": [f"{PUBLIC}/?etiquette={etiquette}"], "do_warmup": False,
                                         "extract": "text", "wait_selector": "#verdict-final"})
     modem = modem_de_la_reponse(reponse)
+    refus = refus_apres_passage(client, modem)
     texte = json.dumps(reponse, ensure_ascii=False)
     lu = next((morceau.split("\\n")[0] for morceau in texte.split("Verdict final : ")[1:]), None)
     p = attendre_passage(etiquette)
@@ -489,9 +523,8 @@ def passage_mcp(etiquette: str) -> None:
     lu_txt = f" · modem {modem if modem is not None else '?'} · UDP vu par notre STUN : {udp}" + (f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot")
     if "E1" in criteres and "E2" in criteres:
         lu_txt += f" · Turnstile : {criteres['E1']['statut']} · reCAPTCHA : {criteres['E2']['detail'][:70]}"
-    if modem is not None and modem not in MODEMS_PERMIS:
-        noter("passage réel du MCP Camoucat", ECHEC, f"INATTENDU : le MCP a basculé sur le modem {modem} pendant "
-              "le passage, que le banc ne doit pas utiliser : " + resume(p) + lu_txt)
+    if refus:
+        noter("passage réel du MCP Camoucat", ECHEC, f"INATTENDU : {refus} : " + resume(p) + lu_txt)
     elif p["ip"].startswith("51.68.") or not lu:
         noter("passage réel du MCP Camoucat", ECHEC, "INATTENDU (pas par le modem, ou verdict non lu) : "
               + resume(p) + lu_txt)
