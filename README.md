@@ -57,7 +57,7 @@ Critères en place (lots 1 à 9) :
 | H10 | Ressources chargées comme un navigateur | feuille de style, image du titre et sa police, propres au passage (`/r/<passage>/…`, jamais en cache), chargées par le moteur du navigateur : bons `Sec-Fetch-Dest`, même User-Agent, même IP ; la favicon est notée, sans échec si elle arrive tard |
 | H11 | TLS et HTTP d'un navigateur récent | trace de Cloudflare (`/cdn-cgi/trace`) : TLS 1.3, HTTP/2 ou HTTP/3, échange de clés hybride post-quantique (X25519MLKEM768) pour Chrome ≥ 124 et Firefox ≥ 145 ; sinon la connexion TLS ne vient pas du navigateur annoncé (bibliothèque d'un robot, logiciel qui déchiffre le HTTPS) |
 | C1 | Page visible et au premier plan | la page a été visible et a eu le focus ; aucun événement de souris ou de clavier pendant qu'elle était cachée ; aucune touche sans focus |
-| C2 | Souris : trajets humains | aucun saut du curseur (150 px après une pause, 200 px d'un coup, avec les positions intermédiaires du navigateur) ; trajets d'au moins 8 positions et 150 px ni en ligne droite parfaite (écart < 0,75 px), ni en rafale (< 2 ms entre deux positions), ni à vitesse constante ; aucun mouvement = non mesuré |
+| C2 | Souris : trajets humains | aucun saut du curseur (150 px après une pause, 200 px d'un coup, avec les positions intermédiaires du navigateur) ; trajets d'au moins 8 positions et 150 px ni en ligne droite parfaite (écart < 0,75 px), ni à vitesse constante (aucune règle sur le temps entre deux positions : Firefox date de la même heure les positions d'une image, une souris à 1000 Hz les espace de 1 ms) ; aucun mouvement = non mesuré |
 | C3 | Défilement à la molette ou au clavier | chaque défilement suit de moins d'1 s une molette, une touche, un toucher ou la souris (barre, sélection, clic du milieu) ; sinon c'est un script (`window.scrollTo`) ; aucun défilement = non mesuré |
 | C4 | Événements authentiques | aucun événement fabriqué (`isTrusted` faux) ; aucun clic loin du curseur, ni sans position de souris connue, ni au centre exact de l'élément juste après un saut (`page.click()`) |
 | C5 | Frappe au rythme humain | champ d'essai facultatif : pas de texte inséré d'un bloc sans touche (`page.fill`), appui médian ≥ 12 ms, intervalle médian ≥ 25 ms et irrégulier ; rien de tapé = non mesuré |
@@ -107,7 +107,7 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
   témoins (A6, A12).
 - `banc/static/mesures/avis.js` (E1, E2) : Turnstile (`turnstile.render`, apparence
   « interaction-only », action `banc`, cData = identifiant du passage) et reCAPTCHA v3
-  (`api.js?render=…`, action `banc`), lancés au chargement ; 8 s et 6 s au plus. **Ils tournent
+  (`api.js?render=…`, action `banc`), lancés au chargement ; 9,5 s et 12 s au plus (par un modem 4G, reCAPTCHA dépasse 6 s un passage sur deux), et la page attend le cadre 14 s au plus avant son verdict final ; un jeton Turnstile plus tardif est encore vérifié et met le verdict à jour. **Ils tournent
   dans un cadre de notre domaine** (`/r/<passage>/avis`, `templates/avis.html`, `avis-cadre.js`) et
   jamais dans la page : leurs éléments (`g-recaptcha-response`, `cf-chl-widget`) font prendre une
   page pour un mur de captcha, et le MCP Camoucat change alors d'IP (vu le 18/12). Le cadre envoie

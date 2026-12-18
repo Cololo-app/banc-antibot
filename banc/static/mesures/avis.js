@@ -8,7 +8,7 @@
  * (siteverify) avec les clés secrètes, et ne garde que leur réponse, jamais le jeton.
  */
 const DELAI_TURNSTILE_MS = 9500;
-const DELAI_RECAPTCHA_MS = 6000;
+const DELAI_RECAPTCHA_MS = 12000;   // par un modem 4G, 3 à 5 s, et plus de 6 s un passage sur deux (18/12)
 const T0 = performance.now();
 
 function chargerScript(adresse, delai) {
@@ -73,7 +73,7 @@ function lancerRecaptcha(cle) {
   const debut = ms();
   const minuterie = new Promise((_, refuser) => setTimeout(() => refuser(new Error(`pas de jeton en ${DELAI_RECAPTCHA_MS / 1000} s`)),
     DELAI_RECAPTCHA_MS));
-  const obtenir = chargerScript(`https://www.google.com/recaptcha/api.js?render=${encodeURIComponent(cle)}&hl=fr`, 8000)
+  const obtenir = chargerScript(`https://www.google.com/recaptcha/api.js?render=${encodeURIComponent(cle)}&hl=fr`, DELAI_RECAPTCHA_MS)
     .then(() => new Promise((resolve, reject) => {
       window.grecaptcha.ready(() => {
         window.grecaptcha.execute(cle, { action: "banc" }).then(resolve, reject);

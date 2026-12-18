@@ -785,12 +785,24 @@ class C2Souris(unittest.TestCase):
         self.assertEqual(critere(p, "C2")["statut"], regles.ECHEC)
         self.assertIn("téléporté 1 fois (jusqu'à 894 px", detail(p, "C2"))
 
-    def test_ligne_droite_parfaite_en_rafale(self):
+    def test_ligne_droite_parfaite(self):
         p = avec_comportement(souris={"traits": [trait(n=25, corde=720, rectitude=1.0, ecart_max=0.3, cv_vitesse=0.9,
                                                        dt_median=0.6)]})
         d = detail(p, "C2")
         self.assertIn("ligne droite parfaite", d)
-        self.assertIn("rafale (0,6 ms", d)
+        self.assertNotIn("rafale", d)
+
+    def test_positions_a_la_meme_heure_dans_firefox(self):
+        # PC de Bastien, Firefox 162 (passage 20261218-102103-6e3f8b) : jusqu'à 10 positions par image,
+        # toutes datées de la même heure, d'où 0 ms entre deux positions. Un humain, pas une rafale.
+        p = avec_comportement(souris={"points": 154, "traits": [trait(n=154, corde=372, rectitude=0.893, ecart_max=44,
+                                                                        cv_vitesse=1.44, dt_median=0)]})
+        v = critere(p, "C2")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+
+    def test_souris_a_1000_hz_dans_chrome(self):
+        p = avec_comportement(souris={"traits": [trait(n=300, dt_median=1.0)]})
+        self.assertEqual(critere(p, "C2")["statut"], regles.REUSSI)
 
     def test_vitesse_constante(self):
         p = avec_comportement(souris={"traits": [trait(cv_vitesse=0.04)]})

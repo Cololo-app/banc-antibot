@@ -22,7 +22,7 @@ from .fuseaux import canonique, decalage_js_attendu, fuseaux_du_pays
 from .navigateur import (OSCPU_FIREFOX, PLATEFORMES, PLATEFORMES_CH, PRODUCT_SUB, VENDORS, decoder,
                          majeure)
 
-VERSION = 9
+VERSION = 10
 
 REUSSI, ECHEC, NON_MESURE, EN_ATTENTE = "reussi", "echec", "non_mesure", "en_attente"
 AXES = (("anonymat", "Anonymat"), ("humanisation", "Humanisation"))
@@ -986,7 +986,6 @@ def h10_ressources(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
 # --------------------------------------------------------------------------------------------
 TRAJET_JUGE = (8, 150)          # au moins 8 positions et 150 px entre le début et la fin
 ECART_LIGNE_DROITE_PX = 0.75    # aucun humain ne suit une règle à moins d'un pixel sur 150 px
-RAFALE_MS = 2.0                 # positions plus serrées : injectées d'un bloc, sans vrai temps
 VITESSE_CONSTANTE_CV = 0.12
 CAUSES_DEFILEMENT = {"molette": "la molette", "clavier": "le clavier", "toucher": "le toucher",
                      "souris": "la souris (barre de défilement, sélection, clic du milieu)",
@@ -1062,11 +1061,9 @@ def c2_souris(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
     if droits:
         problemes.append(f"{len(droits)} trajet(s) en ligne droite parfaite (moins de {_nombre(ECART_LIGNE_DROITE_PX, 2)} px "
                          f"d'écart sur {max(x.get('corde') or 0 for x in droits)} px)")
-    rafales = [x for x in traits if (x.get("n") or 0) >= TRAJET_JUGE[0] and isinstance(x.get("dt_median"), (int, float))
-               and x["dt_median"] < RAFALE_MS]
-    if rafales:
-        problemes.append(f"positions envoyées en rafale ({_nombre(min(x['dt_median'] for x in rafales), 1)} ms entre deux "
-                         "positions, injectées d'un bloc)")
+    # Pas de règle sur le temps entre deux positions (règle des « rafales » retirée le 18/12) : Firefox
+    # date de la même heure toutes les positions d'une image (0 ms entre elles, PC de Bastien), et une
+    # souris à 1000 Hz les espace de 1 ms dans Chrome.
     constants = [x for x in juges if isinstance(x.get("cv_vitesse"), (int, float)) and x["cv_vitesse"] < VITESSE_CONSTANTE_CV]
     if constants:
         problemes.append("vitesse constante, sans accélération ni freinage")
