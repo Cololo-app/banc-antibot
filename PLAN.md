@@ -3,9 +3,10 @@
 > **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lots 6 à 9 le 18/12 (H7 à
 > H11, C1 à C5, A11, A12, E1, E2 ; clés Turnstile et reCAPTCHA créées par Bastien le 18/12). Le service TCP d'incolumitas s'appelle désormais proxydetect.live (même
 > auteur) : son test passif sans clé sert à A11 et A12.
-> Recette du 18/12 (lot 8) : 10 contrôles OK, 1 à surveiller (le MCP), 0 en échec. **Le MCP Camoucat
-> n'est repéré que par C3** : il fait défiler la page par `window.scrollTo`, sans molette (27
-> critères mesurés, 26 réussis ; correction en cours côté MCP ; voir « Constats »).
+> Recette du 18/12 (lot 9) : 11 contrôles OK, 1 à surveiller (le MCP), 0 en échec. **Le MCP Camoucat est
+> repéré par A12 et C3** : PING HTTP/2 trop lent face au TCP (le relais hub → Pi se voit), et
+> défilement par `window.scrollTo` (correction en cours côté MCP). Turnstile et reCAPTCHA le laissent
+> passer (voir « Constats »).
 > Au lot 6, quatre indices de navigateur sans affichage sont passés dans H8, pour ne compter
 > qu'une fois : écran 800×600, fenêtre nulle et notifications incohérentes (avant dans H4),
 > carte graphique logicielle ou virtuelle (avant dans H6).
@@ -35,6 +36,9 @@
 | 18/12 | Humain simulé (Xvfb + vrais événements du système, Chrome et Firefox) | Contrôle des fausses alertes : C1 à C5 réussis (trajets courbes à 125 Hz, jusqu'à 4 positions par image, molette, clics de 70 à 130 ms, frappe irrégulière). La capture d'un élément par Playwright fait, elle, défiler la page sans molette : vue en C3. |
 | 18/12 | MCP Camoucat (modem Free 1) | **A11, A12 et H11 réussis** (passage 20261218-085517-d7b7e3) : SYN TCP de Windows (score 15,0 contre 4,7 pour Linux ; TTL 113, fenêtre 64240, options `M1460,N,W8,N,N,S`, l'empreinte des modems), probabilité de relais 0,001 ; TLS 1.3, HTTP/2, X25519MLKEM768, cohérent avec Firefox ; avis général de proxydetect.live : 0/100. **À surveiller** : PING HTTP/2 en 80 ms pour un aller-retour TCP de 46 ms, rapport 1,53 pour un seuil de 1,65 (« douteux ») : le trajet hub → Pi ajoute environ 24 ms, et un trajet plus lent ferait passer A12 en échec. |
 | 18/12 | Chrome du hub, Firefox de Playwright, curl | Chrome 142 et Firefox 153 en direct : TLS 1.3, HTTP/3 (QUIC), X25519MLKEM768, Firefox avec SNI chiffré (ECH). curl du hub : X25519 et HTTP/2. Le modèle de relais de Zardaxt donne 0,99 au Chrome direct du hub (Linux) : il n'est pas jugé pour Linux. |
+| 18/12 | MCP Camoucat | **Incident** : à 09:11, la première version du lot 9 mettait Turnstile et reCAPTCHA dans la page. Le MCP y a vu des marques de mur de captcha (`g-recaptcha-response`, `cf-chl-widget`) et a **changé l'IP du modem 1** (37.167.39.82 → 37.167.46.232) avant d'abandonner. Page remise au lot 8 à 09:17, puis captchas isolés dans un cadre de notre domaine (`/r/<passage>/avis`) ; la recette n'envoie plus le MCP si la page porte une marque de mur. |
+| 18/12 | MCP Camoucat (modem Free 1, IP 37.167.46.232) | **E1 et E2 réussis** (passage 20261218-091822-ee3ebb) : Turnstile validé sans défi en 7,5 s, jeton vérifié par Cloudflare ; reCAPTCHA 0,9. **A12 en échec** : PING HTTP/2 en 83,7 ms pour un aller-retour TCP de 43,2 ms (rapport 1,71, seuil 1,65) : la marge signalée au lot 8 a cédé, proxydetect.live voit le relais (trajet hub → Pi). C3 toujours en échec. |
+| 18/12 | Chrome du hub sans fenêtre | Turnstile exige un défi interactif (E1 en échec), mais reCAPTCHA lui donne 0,9 : **avec une clé neuve, le score reCAPTCHA ne distingue encore rien** (Google apprend sur le trafic du site). E2 à revoir dans quelques jours. |
 
 Une page de test qui dit si un navigateur passe pour un humain derrière nos
 proxys mobiles, sur deux axes :
