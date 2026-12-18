@@ -127,3 +127,7 @@ html, body { overflow-anchor: none; }
 .trajectoire .trajet { fill: none; stroke: #0969da; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .trajectoire .saut { stroke: var(--rouge); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .trajectoire .clic { fill: none; stroke: var(--vert); stroke-width: 2; vector-effect: non-scaling-stroke; }
+
+/* Avis extérieurs (lot 9) : le widget Turnstile n'apparaît que s'il exige une interaction. */
+.turnstile { max-width: 1120px; margin: 0 auto; }
+.turnstile:not(:empty) { margin-bottom: 16px; }

@@ -41,6 +41,15 @@ MISES_A_JOUR = _env("MISES_A_JOUR", "1") == "1"      # liste Tor et DB-IP télé
 STUN = _env("STUN")
 AS_A_NOUS = {int(x) for x in _env("AS_A_NOUS", "16276").split(",") if x.strip()}
 
+# Lot 9 : avis extérieurs. Clés créées par Bastien (Turnstile dans Cloudflare, reCAPTCHA v3 dans
+# Google Cloud) ; vides = critères E1 et E2 non mesurés. Les clés de site sont publiques (dans la
+# page) ; les secrètes ne servent qu'au serveur, pour vérifier les jetons (siteverify).
+TURNSTILE_SITE = _env("TURNSTILE_SITE")
+TURNSTILE_SECRET = _env("TURNSTILE_SECRET")
+RECAPTCHA_SITE = _env("RECAPTCHA_SITE")
+RECAPTCHA_SECRET = _env("RECAPTCHA_SECRET")
+SEUIL_RECAPTCHA = float(_env("SEUIL_RECAPTCHA", "0.7"))
+
 # Un passage ne reçoit plus de mesures au-delà de ce délai après son ouverture (s).
 DUREE_MAX_PASSAGE = 3600
 

@@ -22,7 +22,7 @@ from .fuseaux import canonique, decalage_js_attendu, fuseaux_du_pays
 from .navigateur import (OSCPU_FIREFOX, PLATEFORMES, PLATEFORMES_CH, PRODUCT_SUB, VENDORS, decoder,
                          majeure)
 
-VERSION = 8
+VERSION = 9
 
 REUSSI, ECHEC, NON_MESURE, EN_ATTENTE = "reussi", "echec", "non_mesure", "en_attente"
 AXES = (("anonymat", "Anonymat"), ("humanisation", "Humanisation"))
@@ -1319,6 +1319,107 @@ def h11_tls(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
                     + (" (hybride post-quantique)" if HYBRIDE.search(kex) else "") + f" ; SNI {sni}.")
 
 
+# --------------------------------------------------------------------------------------------
+# Lot 9 : avis extérieurs. Les jetons sont vérifiés par le serveur auprès de Cloudflare et de
+# Google (siteverify) ; une configuration absente ou un service injoignable donne « non mesuré ».
+# --------------------------------------------------------------------------------------------
+def _propose(p: dict[str, Any], nom: str) -> Optional[bool]:
+    proposes = (p.get("serveur") or {}).get("avis_proposes")
+    return proposes.get(nom) if isinstance(proposes, dict) else None
+
+
+def _avis_exterieur(p: dict[str, Any], nom: str) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+    """(ce que la page a vu, ce que Cloudflare ou Google a répondu au serveur)."""
+    a = (p.get("signaux") or {}).get("avis")
+    client = a.get(nom) if isinstance(a, dict) and isinstance(a.get(nom), dict) else None
+    verif = (p.get("serveur") or {}).get(nom)
+    return client, verif if isinstance(verif, dict) else None
+
+
+def _secondes(bloc: dict[str, Any]) -> str:
+    a, b = bloc.get("debut_ms"), bloc.get("fin_ms")
+    return f"{_nombre((b - a) / 1000, 1)} s" if isinstance(a, (int, float)) and isinstance(b, (int, float)) else "?"
+
+
+def e1_turnstile(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    propose = _propose(p, "turnstile")
+    if propose is None:
+        return NON_MESURE, "Passage d'avant le lot 9 : pas de Turnstile."
+    if not propose:
+        return NON_MESURE, "Turnstile n'est pas encore configuré (clés absentes)."
+    if not isinstance((p.get("signaux") or {}).get("avis"), dict):
+        return _attente_js(p, quand, "la réponse de Turnstile")
+    t, v = _avis_exterieur(p, "turnstile")
+    if not t:
+        return NON_MESURE, "Turnstile n'a pas tourné."
+    problemes = []
+    if t.get("interactif"):
+        problemes.append("Turnstile a exigé un défi interactif (case à cocher) : il ne croit pas ce navigateur sans "
+                         "interaction")
+    code = str(t.get("code") or "")
+    if code.startswith(("300", "600")):
+        problemes.append(f"Turnstile a refusé le navigateur (code {code} : défi échoué, comportement jugé non humain)")
+    elif code.startswith("1105"):
+        problemes.append(f"navigateur que Turnstile ne prend pas en charge (code {code})")
+    elif code in ("110600", "110620"):
+        problemes.append(f"défi de Turnstile non résolu à temps (code {code})")
+    elif code:
+        return NON_MESURE, f"Erreur de Turnstile (code {code}) : clé ou nom d'hôte à revoir, rien contre le navigateur."
+    if v and v.get("ok") and not v.get("succes"):
+        codes = [str(c) for c in v.get("codes") or []]
+        if "timeout-or-duplicate" in codes and not problemes:
+            return NON_MESURE, "Jeton de Turnstile expiré ou déjà utilisé : rien à juger."
+        if "timeout-or-duplicate" not in codes:
+            problemes.append(f"jeton refusé par Cloudflare ({', '.join(codes) or 'sans raison'})")
+    if v and v.get("ok") and v.get("succes") and v.get("cdata_ok") is False:
+        problemes.append("jeton obtenu pour un autre passage (rejoué)")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    if not v:
+        if t.get("etat") == "script":
+            return NON_MESURE, f"Script de Turnstile bloqué ou injoignable ({str(t.get('erreur'))[:60]})."
+        if t.get("etat") == "délai dépassé":
+            return NON_MESURE, "Pas de réponse de Turnstile en 8 s."
+        return NON_MESURE, "Jeton de Turnstile non vérifié."
+    if not v.get("ok"):
+        return NON_MESURE, f"Vérification de Turnstile impossible ({v.get('erreur')})."
+    return REUSSI, (f"Turnstile validé sans défi interactif en {_secondes(t)}, jeton vérifié par Cloudflare"
+                    + (" (clés d'essai)" if v.get("essai") else "") + ".")
+
+
+def e2_recaptcha(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    propose = _propose(p, "recaptcha")
+    if propose is None:
+        return NON_MESURE, "Passage d'avant le lot 9 : pas de reCAPTCHA."
+    if not propose:
+        return NON_MESURE, "reCAPTCHA n'est pas encore configuré (clés absentes)."
+    if not isinstance((p.get("signaux") or {}).get("avis"), dict):
+        return _attente_js(p, quand, "le score de reCAPTCHA")
+    r, v = _avis_exterieur(p, "recaptcha")
+    if not r:
+        return NON_MESURE, "reCAPTCHA n'a pas tourné."
+    if r.get("erreur"):
+        return NON_MESURE, f"Pas de jeton reCAPTCHA ({str(r['erreur'])[:60]})."
+    if not v:
+        return NON_MESURE, "Jeton reCAPTCHA non vérifié."
+    if not v.get("ok"):
+        return NON_MESURE, f"Vérification de reCAPTCHA impossible ({v.get('erreur')})."
+    if not v.get("succes"):
+        return NON_MESURE, f"Jeton refusé par Google ({', '.join(str(c) for c in v.get('codes') or []) or 'sans raison'})."
+    if v.get("quota"):
+        return NON_MESURE, "Quota gratuit de reCAPTCHA dépassé ce mois-ci : le score n'a plus de valeur."
+    if v.get("action") not in (None, "banc"):
+        return NON_MESURE, f"Jeton d'une autre action ({v.get('action')})."
+    score = v.get("score")
+    if not isinstance(score, (int, float)):
+        return NON_MESURE, "Pas de score : la clé n'est pas une clé à score (v3) ?"
+    seuil = config.SEUIL_RECAPTCHA
+    if score >= seuil:
+        return REUSSI, (f"Score reCAPTCHA {_nombre(score, 1)} sur 1 : Google le croit humain (seuil {_nombre(seuil, 1)} ; "
+                        "4 niveaux en gratuit : 0,1, 0,3, 0,7, 0,9).")
+    return ECHEC, f"Score reCAPTCHA {_nombre(score, 1)} sur 1 : Google le prend pour un robot probable (seuil {_nombre(seuil, 1)})."
+
+
 # Ordre d'affichage dans la boîte de synthèse.
 CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("A1", "anonymat", "IP d'un opérateur mobile", a1_ip_mobile),
@@ -1349,6 +1450,8 @@ CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("C3", "humanisation", "Défilement à la molette ou au clavier", c3_defilement),
     ("C4", "humanisation", "Événements authentiques", c4_evenements),
     ("C5", "humanisation", "Frappe au rythme humain", c5_frappe),
+    ("E1", "humanisation", "Cloudflare Turnstile sans défi", e1_turnstile),
+    ("E2", "humanisation", "reCAPTCHA v3 : score d'humain", e2_recaptcha),
 )
 
 

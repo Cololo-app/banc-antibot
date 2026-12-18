@@ -10,13 +10,15 @@
 <link rel="stylesheet" href="/r/{{ p.id }}/style.css">
 <script type="module" src="/static/{{ v_statique }}/banc.js"></script>
 </head>
-<body data-passage="{{ p.id }}" data-stun="{{ stun }}">
+<body data-passage="{{ p.id }}" data-stun="{{ stun }}" data-turnstile="{{ turnstile }}" data-recaptcha="{{ recaptcha }}">
 <header class="entete">
   <h1><img class="logo" src="/r/{{ p.id }}/image.png" width="32" height="32" alt="">Banc anti-bot</h1>
   <p class="sous-titre">Ce navigateur passe-t-il pour un humain ? Anonymat du réseau et humanisation du navigateur.</p>
 </header>
 <main>
   {% include "_synthese.html" %}
+
+  <div id="turnstile" class="turnstile" aria-live="polite"></div>
 
   <section class="bloc" id="comportement">
     <h2>Comportement</h2>
@@ -138,6 +140,15 @@
       <tr><th>Avis de proxydetect.live</th><td id="net-avis">pas encore de mesure</td></tr>
     </table>
     <p class="note">Notre serveur est derrière Cloudflare : il ne voit ni le TLS ni le TCP du navigateur. La trace de Cloudflare (<code>/cdn-cgi/trace</code>) donne la version TLS, l'échange de clés et la version HTTP de la connexion. Le test passif de <a href="https://proxydetect.live/tcpip.html" rel="noopener">proxydetect.live</a> (auteur d'incolumitas), appelé par votre navigateur, compare le premier paquet TCP (SYN) au système annoncé et cherche un relais : à travers un proxy, le TCP s'arrête au proxy alors que le TLS et les PING HTTP/2 vont jusqu'au navigateur.</p>
+  </section>
+
+  <section class="bloc" id="avis-exterieurs">
+    <h2>Avis extérieurs : Turnstile et reCAPTCHA</h2>
+    <table class="fiche">
+      <tr><th>Cloudflare Turnstile</th><td id="ext-turnstile">{{ "pas encore de mesure" if turnstile else "non configuré (clés absentes)" }}</td></tr>
+      <tr><th>Google reCAPTCHA v3</th><td id="ext-recaptcha">{{ "pas encore de mesure" if recaptcha else "non configuré (clés absentes)" }}</td></tr>
+    </table>
+    <p class="note">Deux anti-bots du commerce donnent leur avis. Turnstile (Cloudflare, mode « Managed ») ne donne pas de score en gratuit, mais il exige une case à cocher quand il doute : le banc le note. reCAPTCHA v3 (Google) donne un score de 0,1 à 0,9 sans rien montrer. Les jetons sont vérifiés par notre serveur auprès de Cloudflare et de Google, puis oubliés. Cette page est protégée par reCAPTCHA : les <a href="https://policies.google.com/privacy" rel="noopener">règles de confidentialité</a> et les <a href="https://policies.google.com/terms" rel="noopener">conditions d'utilisation</a> de Google s'appliquent.</p>
   </section>
 
   <section class="bloc" id="connexion">

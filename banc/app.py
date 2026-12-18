@@ -225,7 +225,8 @@ def fiche_ip(p: dict[str, Any]) -> dict[str, Any]:
     return {"ip_info": serveur.get("ip_info"), "proxycheck": serveur.get("proxycheck"),
             "horloge_ecart_ms": serveur.get("horloge_ecart_ms"),
             "reseau_webrtc": serveur.get("reseau_webrtc"), "resolveurs": serveur.get("resolveurs"),
-            "ressources": serveur.get("ressources")}
+            "ressources": serveur.get("ressources"),
+            "avis": {"turnstile": serveur.get("turnstile"), "recaptcha": serveur.get("recaptcha")}}
 
 
 # --------------------------------------------------------------------------------------------
@@ -310,7 +311,8 @@ async def page_test(request: Request) -> Response:
         "user_agent": request.headers.get("user-agent"),
         "en_tetes": en_tetes_masques(request),
         "serveur": {"chemin": chemin[:300], "envois": 0, "ips_vues": [], "cookie_retour": False,
-                    "ip_info": bases_ip.fiche_locale(ip), "temoins": True},
+                    "ip_info": bases_ip.fiche_locale(ip), "temoins": True,
+                    "avis_proposes": {"turnstile": avis_turnstile(), "recaptcha": avis_recaptcha()}},
         "signaux": {},
     }
     base.creer(passage)
@@ -322,7 +324,9 @@ async def page_test(request: Request) -> Response:
     reponse = templates.TemplateResponse(request, "page.html", {"p": passage, "v": verdicts,
                                                                  "f": passage["serveur"]["ip_info"],
                                                                  "u": navigateur.decoder(passage["user_agent"]),
-                                                                 "stun": config.STUN if serveur_stun else ""})
+                                                                 "stun": config.STUN if serveur_stun else "",
+                                                                 "turnstile": config.TURNSTILE_SITE if avis_turnstile() else "",
+                                                                 "recaptcha": config.RECAPTCHA_SITE if avis_recaptcha() else ""})
     https = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
     reponse.set_cookie(COOKIE, passage["id"], max_age=3600, path="/", secure=https, httponly=True,
                        samesite="lax")
@@ -363,6 +367,8 @@ async def recevoir_signaux(request: Request) -> Response:
         observations["resolveurs"] = observer_dns(donnees)
     elif groupe == "reseau":
         observations["reseau_ips"] = observer_reseau(donnees)
+    elif groupe == "avis":
+        observations.update(await verifier_avis(p, donnees))
     fin = bool(message.get("fin"))
     if fin:
         await attendre_fiche_ip(ident)
@@ -373,6 +379,72 @@ async def recevoir_signaux(request: Request) -> Response:
     if fin:
         log.info("passage %s : %s (%s)", ident, verdicts["statut"], ", ".join(verdicts["echecs"]) or "aucun échec")
     return JSONResponse(verdicts | {"fiche_ip": fiche_ip(p)}, headers={"Cache-Control": "no-store"})
+
+
+# --------------------------------------------------------------------------------------------
+# Avis extérieurs (E1, E2) : jetons vérifiés auprès de Cloudflare et de Google, jamais gardés
+# --------------------------------------------------------------------------------------------
+TURNSTILE_VERIF = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+RECAPTCHA_VERIF = "https://www.google.com/recaptcha/api/siteverify"
+
+
+def avis_turnstile() -> bool:
+    return bool(config.TURNSTILE_SITE and config.TURNSTILE_SECRET)
+
+
+def avis_recaptcha() -> bool:
+    return bool(config.RECAPTCHA_SITE and config.RECAPTCHA_SECRET)
+
+
+async def _siteverify(adresse: str, secret: str, jeton: str, ip: str) -> dict[str, Any]:
+    client = client_http or httpx.AsyncClient()
+    try:
+        r = await client.post(adresse, data={"secret": secret, "response": jeton[:4096], "remoteip": ip}, timeout=8)
+        return r.json()
+    finally:
+        if client is not client_http:
+            await client.aclose()
+
+
+async def verifier_turnstile(jeton: str, p: dict[str, Any]) -> dict[str, Any]:
+    if not avis_turnstile():
+        return {"ok": False, "erreur": "clés absentes"}
+    try:
+        d = await _siteverify(TURNSTILE_VERIF, config.TURNSTILE_SECRET, jeton, p["ip"])
+    except Exception as e:  # noqa: BLE001 — Cloudflare injoignable : non mesuré, pas un échec
+        return {"ok": False, "erreur": f"Cloudflare injoignable ({type(e).__name__})"}
+    return {"ok": True, "succes": d.get("success") is True, "codes": list(d.get("error-codes") or [])[:5],
+            "nom_hote": d.get("hostname"), "action": d.get("action"),
+            "cdata_ok": (d.get("cdata") == p["id"]) if "cdata" in d else None, "quand": d.get("challenge_ts"),
+            "essai": bool((d.get("metadata") or {}).get("result_with_testing_key"))}
+
+
+async def verifier_recaptcha(jeton: str, p: dict[str, Any]) -> dict[str, Any]:
+    if not avis_recaptcha():
+        return {"ok": False, "erreur": "clés absentes"}
+    try:
+        d = await _siteverify(RECAPTCHA_VERIF, config.RECAPTCHA_SECRET, jeton, p["ip"])
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "erreur": f"Google injoignable ({type(e).__name__})"}
+    connus = {"success", "score", "action", "hostname", "error-codes", "challenge_ts"}
+    return {"ok": True, "succes": d.get("success") is True, "score": d.get("score"), "action": d.get("action"),
+            "nom_hote": d.get("hostname"), "codes": list(d.get("error-codes") or [])[:5], "quand": d.get("challenge_ts"),
+            # Au-delà du quota gratuit, Google laisse passer avec un score fixe et un message de quota.
+            "quota": "quota" in json.dumps(d).lower(),
+            "autres": {k: str(v)[:160] for k, v in d.items() if k not in connus}}
+
+
+async def verifier_avis(p: dict[str, Any], donnees: dict[str, Any]) -> dict[str, Any]:
+    """Vérifie les jetons reçus, puis les retire des mesures (un jeton n'a rien à faire dans la base)."""
+    observations = {}
+    for nom, verifier in (("turnstile", verifier_turnstile), ("recaptcha", verifier_recaptcha)):
+        bloc = donnees.get(nom)
+        if isinstance(bloc, dict) and isinstance(bloc.get("jeton"), str) and bloc["jeton"]:
+            observations[nom] = await verifier(bloc["jeton"], p)
+            bloc["jeton"] = True
+        elif isinstance(bloc, dict):
+            bloc["jeton"] = bool(bloc.get("jeton"))
+    return observations
 
 
 # --------------------------------------------------------------------------------------------
@@ -495,7 +567,10 @@ async def robots(request: Request) -> Response:
 
 ENTETES_SECURITE = [
     (b"content-security-policy",
-     b"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://*.ipleak.net https://engine.proxydetect.live; "
+     b"default-src 'self'; img-src 'self' data:; style-src 'self'; "
+     b"script-src 'self' https://challenges.cloudflare.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; "
+     b"frame-src https://challenges.cloudflare.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; "
+     b"connect-src 'self' https://*.ipleak.net https://engine.proxydetect.live; "
      b"worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-content-type-options", b"nosniff"),

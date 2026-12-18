@@ -29,7 +29,7 @@ un tiret gris quand la mesure n'a pas pu se faire (ni pour ni contre). Résultat
 anonymat et humanisation. Quand tout est mesuré, la page ajoute la ligne `#verdict-final`
 (attributs `data-statut` = `humain` ou `robot`, et `data-echecs`).
 
-Critères en place (lots 1 à 8) :
+Critères en place (lots 1 à 9) :
 
 | Code | Critère | Comment |
 |---|---|---|
@@ -61,6 +61,8 @@ Critères en place (lots 1 à 8) :
 | C3 | Défilement à la molette ou au clavier | chaque défilement suit de moins d'1 s une molette, une touche, un toucher ou la souris (barre, sélection, clic du milieu) ; sinon c'est un script (`window.scrollTo`) ; aucun défilement = non mesuré |
 | C4 | Événements authentiques | aucun événement fabriqué (`isTrusted` faux) ; aucun clic loin du curseur, ni sans position de souris connue, ni au centre exact de l'élément juste après un saut (`page.click()`) |
 | C5 | Frappe au rythme humain | champ d'essai facultatif : pas de texte inséré d'un bloc sans touche (`page.fill`), appui médian ≥ 12 ms, intervalle médian ≥ 25 ms et irrégulier ; rien de tapé = non mesuré |
+| E1 | Cloudflare Turnstile sans défi | widget « Managed », invisible sauf s'il exige une case à cocher : échec si défi interactif, refus (codes 300xxx, 600xxx) ou jeton refusé par Cloudflare ; jeton vérifié par notre serveur (siteverify, cData = passage) puis oublié |
+| E2 | reCAPTCHA v3 : score d'humain | score vérifié par notre serveur auprès de Google : ≥ 0,7 (`BANC_SEUIL_RECAPTCHA`) ; 4 niveaux en gratuit (0,1, 0,3, 0,7, 0,9) ; quota gratuit dépassé (10 000 par mois) = non mesuré |
 
 Les règles sont dans `banc/regles.py`, côté serveur : la page envoie des mesures brutes. Les
 verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
@@ -103,6 +105,14 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
   (`engine.proxydetect.live/nojs?json=1`, sans clé, CORS ouvert, environ 1,2 s) ; elle n'en garde
   que les verdicts et les mesures. Le serveur note à qui sont les adresses vues par ces deux
   témoins (A6, A12).
+- `banc/static/mesures/avis.js` (E1, E2) : Turnstile (`turnstile.render`, apparence
+  « interaction-only », action `banc`, cData = identifiant du passage) et reCAPTCHA v3
+  (`api.js?render=…`, action `banc`), lancés au chargement ; la page attend au plus 8 s et 6 s. Les
+  jetons sont vérifiés par `app.verifier_avis` (siteverify de Cloudflare et de Google, avec les clés
+  secrètes de `.env`), puis remplacés par `true` avant d'être rangés. Un défi Turnstile résolu ou
+  refusé après le verdict part à part. Clés : `BANC_TURNSTILE_SITE`, `BANC_TURNSTILE_SECRET`,
+  `BANC_RECAPTCHA_SITE`, `BANC_RECAPTCHA_SECRET` (secrète reCAPTCHA = « clé secrète héritée » de la
+  console Google Cloud) ; vides = E1 et E2 non mesurés.
 - Ressources témoins (H10) : `/r/<passage>/style.css` (écrite à la volée), `image.png`,
   `police.woff` et `favicon.svg` (`banc/temoins/`, fabriquées par `deploy/fabriquer-temoins.py`,
   police dessinée pour le banc), servies sans cache ; le serveur note la première demande de

@@ -5,11 +5,12 @@
  * reçus. Quand le verdict est définitif, elle ajoute #verdict-final (pour wait_selector).
  */
 import {
-  afficherAutomatisation, afficherComportement, afficherDNS, afficherEmpreinte, afficherFicheIP, afficherFinal,
+  afficherAutomatisation, afficherAvis, afficherComportement, afficherDNS, afficherEmpreinte, afficherFicheIP, afficherFinal,
   afficherIdentite, afficherMesuresSocle, afficherPieges, afficherReseau, afficherRessources, afficherVerdicts,
   afficherWebRTC,
 } from "./affichage.js";
 import { mesurerAutomatisation } from "./mesures/automatisation.js";
+import { lancerAvis } from "./mesures/avis.js";
 import { demarrerComportement, resumeComportement, versionComportement } from "./mesures/comportement.js";
 import { mesurerDNS } from "./mesures/dns.js";
 import { mesurerEmpreinte } from "./mesures/empreinte.js";
@@ -98,6 +99,22 @@ async function envoyerComportement() {
 
 demarrerComportement(planifierComportement);
 
+// Avis extérieurs (E1, E2) : jetons de Turnstile et de reCAPTCHA, vérifiés par le serveur. Un
+// jeton déjà envoyé n'est jamais renvoyé (il ne sert qu'une fois) ; un défi Turnstile résolu après
+// le verdict envoie son jeton à part.
+const CLES_AVIS = { turnstile: document.body.dataset.turnstile || "", recaptcha: document.body.dataset.recaptcha || "" };
+let dernierAvis = null;
+
+async function envoyerJetonTardif(turnstile) {
+  try {
+    dernierAvis = { turnstile, recaptcha: dernierAvis && dernierAvis.recaptcha ? { ...dernierAvis.recaptcha, jeton: null } : null };
+    const v = await envoyer("avis", dernierAvis);
+    afficherAvis(dernierAvis, (v.fiche_ip || {}).avis);
+    afficherVerdicts(v);
+    if (finAffichee) afficherFinal(v);
+  } catch (e) { /* le passage reste valable sans ce complément */ }
+}
+
 // ---------------------------------------------------------------------------------------
 // Déroulé : un envoi par groupe de mesures, le dernier marqué « fin »
 // ---------------------------------------------------------------------------------------
@@ -107,6 +124,7 @@ async function principal() {
     const promesseWebRTC = mesurerWebRTC(ID, document.body.dataset.stun);
     const promesseDNS = mesurerDNS();
     const promesseReseau = mesurerReseau();
+    const promesseAvis = lancerAvis(ID, CLES_AVIS, envoyerJetonTardif);
     const socle = await mesurerSocle();
     afficherMesuresSocle(socle);
     let v = await envoyer("socle", socle);
@@ -134,6 +152,12 @@ async function principal() {
     const reseau = await promesseReseau;
     v = await envoyer("reseau", reseau);
     try { afficherReseau(reseau); } catch (e) { /* idem */ }
+    afficherVerdicts(v);
+    const avis = await promesseAvis;
+    v = await envoyer("avis", avis);
+    const sansJeton = (x) => (x ? { ...x, jeton: null } : null);       // un jeton ne sert qu'une fois
+    dernierAvis = { turnstile: sansJeton(avis.turnstile), recaptcha: sansJeton(avis.recaptcha) };
+    try { afficherAvis(avis, (v.fiche_ip || {}).avis); } catch (e) { /* idem */ }
     afficherVerdicts(v);
     const comportement = resumeComportement();
     v = await envoyer("comportement", comportement);

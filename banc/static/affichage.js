@@ -415,3 +415,38 @@ export function afficherReseau(r) {
   remplir("net-avis", `${pd.proxy ? pd.proxy.avis : "?"} · ${pd.vpn ? pd.vpn.avis : "?"} · adresse vue : ${texte(pd.ip)}` +
     (pd.client && pd.client.menaces && pd.client.menaces.length ? ` · menaces : ${pd.client.menaces.join(", ")}` : ""));
 }
+
+// ---------------------------------------------------------------------------------------
+// Avis extérieurs (E1, E2) : Turnstile et reCAPTCHA, vérifiés par le serveur
+// ---------------------------------------------------------------------------------------
+const CODES_TURNSTILE = { 3: "le défi a échoué dans le navigateur", 6: "défi refusé : comportement jugé non humain",
+  110500: "navigateur non pris en charge", 110510: "navigateur non pris en charge", 110600: "défi trop long",
+  110620: "interaction trop longue", 110200: "nom d'hôte non autorisé pour cette clé", 110100: "clé de site invalide" };
+
+function lireCodeTurnstile(code) {
+  const n = Number(code);
+  return CODES_TURNSTILE[n] || CODES_TURNSTILE[Math.floor(n / 100000)] || "erreur";
+}
+
+export function afficherAvis(client, serveur) {
+  const c = client || {};
+  const s = serveur || {};
+  const secondes = (a, b) => (typeof a === "number" && typeof b === "number" ? `${virgule((b - a) / 1000, 1)} s` : "?");
+  const t = c.turnstile;
+  const vt = s.turnstile;
+  remplir("ext-turnstile", !t ? "non configuré (clés absentes)" : [
+    t.interactif ? "DÉFI INTERACTIF EXIGÉ (case à cocher)" : "sans défi interactif",
+    t.code ? `code ${t.code} : ${lireCodeTurnstile(t.code)}` : t.erreur || null,
+    `réponse en ${secondes(t.debut_ms, t.fin_ms)}`,
+    !vt ? null : !vt.ok ? `vérification impossible (${vt.erreur})` : vt.succes
+      ? `jeton validé par Cloudflare${vt.essai ? " (clés d'essai)" : ""}` : `jeton REFUSÉ par Cloudflare (${(vt.codes || []).join(", ")})`,
+  ].filter(Boolean).join(" · "));
+  const r = c.recaptcha;
+  const vr = s.recaptcha;
+  remplir("ext-recaptcha", !r ? "non configuré (clés absentes)" : r.erreur ? `pas de jeton : ${r.erreur}` : [
+    `jeton obtenu en ${secondes(r.debut_ms, r.fin_ms)}`,
+    !vr ? "vérification en cours" : !vr.ok ? `vérification impossible (${vr.erreur})` : vr.succes
+      ? `score ${virgule(vr.score, 1)} sur 1 (action ${texte(vr.action)})${vr.quota ? " · QUOTA GRATUIT DÉPASSÉ : score sans valeur" : ""}`
+      : `jeton REFUSÉ par Google (${(vr.codes || []).join(", ")})`,
+  ].join(" · "));
+}

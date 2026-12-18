@@ -10,7 +10,7 @@ from starlette.testclient import TestClient
 from banc import app as module_app
 from tests.outils import (EN_TETES_RESSOURCES, FICHE_FREE, FICHE_OVH, IP_FREE, IP_HUB, IP_VPS, UA_FIREFOX, avis, SIGNAUX_DNS,
                           automatisation_ok, candidat, comportement_humain, empreinte_windows, geo_paris, identite_firefox,
-                          reseau_ok, signaux_webrtc)
+                          reseau_ok, signaux_webrtc, verif_recaptcha, verif_turnstile)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -29,6 +29,21 @@ async def faux_proxycheck(ip, client):
 
 module_app.bases_ip.fiche_locale = fausse_fiche_locale
 module_app.fiches_ip.proxycheck = faux_proxycheck
+JETONS_VERIFIES: list[str] = []
+
+
+async def faux_turnstile(jeton, p):
+    JETONS_VERIFIES.append(jeton)
+    return verif_turnstile(cdata_ok=True)
+
+
+async def faux_recaptcha(jeton, p):
+    JETONS_VERIFIES.append(jeton)
+    return verif_recaptcha(score=0.3 if jeton == "jeton-robot" else 0.9)
+
+
+module_app.verifier_turnstile = faux_turnstile          # jamais d'appel à Cloudflare ni à Google en test
+module_app.verifier_recaptcha = faux_recaptcha
 
 
 def auth(mot="essai-secret", utilisateur="bastien"):
@@ -59,7 +74,10 @@ def mesures(client, ident, ip=IP_FREE, geo=None):
     charger_ressources(client, ident, ip)
     for groupe, donnees in (("socle", SOCLE_OK), ("identite", identite_firefox()), ("empreinte", empreinte_windows()),
                             ("automatisation", automatisation_ok()), ("webrtc", signaux_webrtc(candidat(adresse=ip))),
-                            ("dns", SIGNAUX_DNS), ("reseau", reseau_ok(ip)), ("comportement", comportement_humain())):
+                            ("dns", SIGNAUX_DNS), ("reseau", reseau_ok(ip)), ("comportement", comportement_humain()),
+                            ("avis", {"turnstile": {"etat": "jeton", "interactif": False, "jeton": "jeton-t", "debut_ms": 300,
+                                                    "fin_ms": 2000},
+                                      "recaptcha": {"jeton": "jeton-r", "erreur": None, "debut_ms": 300, "fin_ms": 1400}})):
         r = client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(ip),
                         json={"groupe": groupe, "donnees": donnees})
         assert r.status_code == 200, r.text
@@ -113,8 +131,9 @@ class PageEtMesures(unittest.TestCase):
         _, ident = self.ouvrir()
         v = mesures(self.client, ident)
         self.assertEqual(v["statut"], "humain", v)
-        self.assertEqual(v["resume_niveaux"], "Anonymat 12/12 · Humanisation 16/16")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 12/12 · Humanisation 18/18")
         self.assertEqual(v["fiche_ip"]["proxycheck"]["type"], "Wireless")
+        self.assertEqual(v["fiche_ip"]["avis"]["recaptcha"]["score"], 0.9)
         self.assertEqual(set(v["fiche_ip"]["ressources"]), set(EN_TETES_RESSOURCES))
         self.assertLess(abs(v["fiche_ip"]["horloge_ecart_ms"]), 5000)
         p = module_app.base.lire(ident)
@@ -187,6 +206,23 @@ class PageEtMesures(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["echecs"], ["C3"])
         self.assertEqual(module_app.base.lire(ident)["statut"], "robot")
+
+    def test_jetons_verifies_puis_oublies(self):
+        r, ident = self.ouvrir()
+        self.assertIn('data-turnstile="1x00000000000000000000AA"', r.text)
+        self.assertIn("https://challenges.cloudflare.com", r.headers["content-security-policy"])
+        JETONS_VERIFIES.clear()
+        donnees = {"turnstile": {"etat": "jeton", "interactif": False, "jeton": "jeton-t", "debut_ms": 1, "fin_ms": 900},
+                   "recaptcha": {"jeton": "jeton-robot", "erreur": None, "debut_ms": 1, "fin_ms": 700}}
+        v = self.client.post(f"/api/passages/{ident}/signaux", headers=par_cloudflare(IP_FREE),
+                             json={"groupe": "avis", "donnees": donnees}).json()
+        self.assertEqual(JETONS_VERIFIES, ["jeton-t", "jeton-robot"])
+        p = module_app.base.lire(ident)
+        self.assertIs(p["signaux"]["avis"]["turnstile"]["jeton"], True)        # le jeton n'est pas gardé
+        self.assertNotIn("jeton-robot", json.dumps(p, ensure_ascii=False))
+        e2 = next(c for c in v["criteres"] if c["code"] == "E2")
+        self.assertEqual(e2["statut"], "echec")
+        self.assertIn("Score reCAPTCHA 0,3", e2["detail"])
 
     def test_balise_texte_de_sendbeacon(self):
         _, ident = self.ouvrir()

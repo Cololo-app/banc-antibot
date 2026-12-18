@@ -8,7 +8,7 @@ clients : un client sans JavaScript, le Chrome du hub sans fenêtre, et le MCP C
 un modem Free (connecteur « Navigateur + proxy », appelé sur 127.0.0.1:8110). Chaque lot ajoute
 ses contrôles. Résultat dans var/recette/derniere.json.
 
-Attendus (lots 1 à 8) :
+Attendus (lots 1 à 9) :
 - client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript), H2 (User-Agent
   de robot), H10 (aucune ressource chargée), A1 (IP d'hébergeur OVH) et A6 (hub) ;
 - Chrome du hub sans fenêtre : H1, A5, A8, H3, H5, H10, A11 et H11 réussis (un vrai Chrome ne ment
@@ -22,6 +22,8 @@ Attendus (lots 1 à 8) :
 - humain simulé : un Chrome avec fenêtre dans un écran virtuel (Xvfb), mené par de vrais
   événements du système (xdotool : trajets courbes, molette, clics de 70 à 130 ms, frappe
   irrégulière) : C1 à C5 réussis (contrôle des fausses alertes du lot 7) ;
+- avis extérieurs (lot 9) : sur le passage du Chrome du hub, Turnstile (E1) et reCAPTCHA (E2) sont
+  vraiment mesurés (coche ou croix) : clés valides et jetons vérifiés auprès de Cloudflare et Google ;
 - MCP Camoucat : IP Free Mobile, et le bot lit le verdict dans la page. Son verdict est une
   mesure, pas la santé du banc : « humain » = OK ; « robot » = À SURVEILLER, avec les critères en
   échec (à corriger côté MCP ou proxys, pas dans le banc).
@@ -281,6 +283,22 @@ def _trajet(depart: tuple[float, float], arrivee: tuple[float, float]) -> list[s
     return lignes + [f"mousemove {round(x1)} {round(y1)}"]
 
 
+@controle("avis extérieurs (Turnstile, reCAPTCHA)")
+def avis_exterieurs(etiquette: str) -> None:
+    """Les clés du lot 9 marchent : E1 et E2 du Chrome du hub sont mesurés, quel que soit l'avis."""
+    if not (ENV.get("BANC_TURNSTILE_SITE") and ENV.get("BANC_RECAPTCHA_SITE")):
+        noter("avis extérieurs (Turnstile, reCAPTCHA)", SURVEILLER, "clés absentes de .env : E1 et E2 non mesurés")
+        return
+    p = attendre_passage(etiquette)
+    criteres = detail(p["id"])
+    e1, e2 = criteres["E1"], criteres["E2"]
+    mesures = all(c["statut"] in ("reussi", "echec") for c in (e1, e2))
+    quota = "Quota" in e2["detail"]
+    statut = OK if mesures else SURVEILLER if quota else ECHEC
+    noter("avis extérieurs (Turnstile, reCAPTCHA)", statut,
+          f"Chrome du hub : E1 {e1['statut']} ({e1['detail'][:90]}) ; E2 {e2['statut']} ({e2['detail'][:90]})")
+
+
 @controle("humain simulé (vrais événements du système)")
 def humain_simule(etiquette: str) -> None:
     """Chrome avec fenêtre dans Xvfb, mené par xdotool : de vrais événements du système, comme une
@@ -409,6 +427,8 @@ def passage_mcp(etiquette: str) -> None:
     sources = ((r.get("serveur") or {}).get("reseau_webrtc") or {}).get("sources") or []
     udp = ", ".join(f"{s['ip']}{' en direct, même machine' if s.get('machine_du_banc') else ''}" for s in sources) or "rien"
     lu_txt = f" · UDP vu par notre STUN : {udp}" + (f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot")
+    if "E1" in criteres and "E2" in criteres:
+        lu_txt += f" · Turnstile : {criteres['E1']['statut']} · reCAPTCHA : {criteres['E2']['detail'][:70]}"
     if p["ip"].startswith("51.68.") or not lu:
         noter("passage réel du MCP Camoucat", ECHEC, "INATTENDU (pas par le modem, ou verdict non lu) : "
               + resume(p) + lu_txt)
@@ -445,6 +465,7 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         noter("client sans JavaScript (hub)", ECHEC, f"ouverture impossible : {e}")
     chrome_du_hub(f"recette-chrome-{marque}")
+    avis_exterieurs(f"recette-chrome-{marque}")
     humain_simule(f"recette-humain-{marque}")
     if not args.sans_mcp:
         passage_mcp(f"recette-mcp-{marque}")

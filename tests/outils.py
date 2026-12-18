@@ -13,6 +13,11 @@ os.environ["BANC_ADRESSES_SURVEILLEES"] = "hub=51.68.127.238,vps-sites=149.202.4
 os.environ["BANC_DELAI_JS"] = "30"
 os.environ["BANC_MISES_A_JOUR"] = "0"          # pas de téléchargement (Tor, DB-IP) pendant les tests
 os.environ["BANC_PAYS_ATTENDU"] = "FR"
+# Lot 9 : clés d'essai publiques de Cloudflare (Turnstile) ; reCAPTCHA n'en a pas pour la v3.
+os.environ["BANC_TURNSTILE_SITE"] = "1x00000000000000000000AA"
+os.environ["BANC_TURNSTILE_SECRET"] = "1x0000000000000000000000000000000AA"
+os.environ["BANC_RECAPTCHA_SITE"] = "6Lc-essai-site"
+os.environ["BANC_RECAPTCHA_SECRET"] = "6Lc-essai-secret"
 
 IP_FREE = "37.167.66.157"
 IP_HUB = "51.68.127.238"
@@ -258,3 +263,24 @@ def reseau_ok(ip=IP_FREE, **changes):
     for cle, valeur in changes.items():
         r[cle] = {**r[cle], **valeur} if isinstance(valeur, dict) and isinstance(r.get(cle), dict) else valeur
     return r
+
+
+
+# --- Avis extérieurs : Turnstile sans défi, reCAPTCHA 0,9 (lot 9) ----------------------------
+def avis_client(**changes):
+    a = {"turnstile": {"etat": "jeton", "interactif": False, "apres_interactif": False, "jeton": True, "erreur": None,
+                       "code": None, "debut_ms": 300, "fin_ms": 2100, "appels": ["jeton@2100"]},
+         "recaptcha": {"jeton": True, "erreur": None, "debut_ms": 300, "fin_ms": 1500}}
+    for cle, valeur in changes.items():
+        a[cle] = {**a[cle], **valeur} if isinstance(valeur, dict) and isinstance(a.get(cle), dict) else valeur
+    return a
+
+
+def verif_turnstile(**changes):
+    return {"ok": True, "succes": True, "codes": [], "nom_hote": "antibot.naturef.fr", "action": "banc", "cdata_ok": True,
+            "quand": "2026-12-18T09:00:00.000Z", "essai": False, **changes}
+
+
+def verif_recaptcha(**changes):
+    return {"ok": True, "succes": True, "score": 0.9, "action": "banc", "nom_hote": "antibot.naturef.fr", "codes": [],
+            "quand": "2026-12-18T09:00:00Z", "quota": False, "autres": {}, **changes}

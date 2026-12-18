@@ -10,7 +10,7 @@ from banc.ip import classer_as
 from tests.outils import (FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, IP_VPS, LEURRE, UA_CHROME, UA_FIREFOX, avis,
                           automatisation_ok, comportement_humain, empreinte_windows, FICHE_GOOGLE, SIGNAUX_DNS, candidat,
                           geo_paris, identite_chrome, identite_firefox, observations, reseau_ok, ressources_ok, signaux_webrtc,
-                          trait)
+                          trait, avis_client, verif_recaptcha, verif_turnstile)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -24,12 +24,15 @@ def passage(ip=IP_FREE, en_tetes=None, signaux=None, cookie_retour=True, age_s=1
     if signaux is None:
         signaux = {"socle": SOCLE_OK, "identite": identite_firefox(), "empreinte": empreinte_windows(),
                    "automatisation": automatisation_ok(), "webrtc": signaux_webrtc(), "dns": SIGNAUX_DNS,
-                   "comportement": comportement_humain(), "reseau": reseau_ok(ip), "geo": geo_paris()}
+                   "comportement": comportement_humain(), "reseau": reseau_ok(ip), "avis": avis_client(),
+                   "geo": geo_paris()}
     if ressources == "defaut":
         ressources = ressources_ok(ip) if signaux else {}
     serveur = {"cookie_retour": cookie_retour, "ip_info": fiche if fiche is not None else dict(FICHE_FREE, ip=ip),
                "proxycheck": avis() if avis_ip == "defaut" else avis_ip, "horloge_ecart_ms": ecart_ms,
-               "temoins": True, "ressources": ressources}
+               "temoins": True, "ressources": ressources, "avis_proposes": {"turnstile": True, "recaptcha": True}}
+    if signaux:
+        serveur.update({"turnstile": verif_turnstile(), "recaptcha": verif_recaptcha()})
     serveur.update(reseau or observations())
     if fin and signaux:
         serveur["fin_le"] = maintenant().isoformat()
@@ -250,7 +253,7 @@ class Synthese(unittest.TestCase):
         v = regles.evaluer(passage())
         self.assertEqual(v["statut"], "humain", v["echecs"])
         self.assertEqual(v["libelle"], "Passe pour un humain")
-        self.assertEqual(v["resume_niveaux"], "Anonymat 12/12 · Humanisation 16/16")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 12/12 · Humanisation 18/18")
 
     def test_en_cours(self):
         self.assertEqual(regles.evaluer(passage(age_s=1, signaux={}, fin=False))["statut"], "en_cours")
@@ -260,7 +263,7 @@ class Synthese(unittest.TestCase):
                                    age_s=40, signaux={}, fin=False, ua="python-httpx/0.29.0"))
         self.assertEqual(v["statut"], "robot")
         self.assertEqual(v["echecs"], ["A1", "A6", "H1", "H2", "H10"])
-        self.assertIn("21 non mesurés", v["resume_niveaux"])     # A3, A4, A7 à A12, H3 à H9, H11, C1 à C5
+        self.assertIn("23 non mesurés", v["resume_niveaux"])     # A3, A4, A7 à A12, H3 à H9, H11, C1 à C5, E1, E2
 
     def test_regle_en_erreur_ne_casse_pas_la_synthese(self):
         p = passage()
@@ -999,3 +1002,87 @@ class H11Tls(unittest.TestCase):
     def test_trace_illisible(self):
         self.assertEqual(critere(avec_reseau(reseau_ok(trace={"erreur": "HTTP 403", "tls": None})), "H11")["statut"],
                          regles.NON_MESURE)
+
+
+# --------------------------------------------------------------------------------------------
+# Lot 9 : avis extérieurs
+# --------------------------------------------------------------------------------------------
+def avec_avis(client=None, turnstile=None, recaptcha=None, proposes=None):
+    p = passage()
+    if client is not None:
+        p["signaux"]["avis"] = client
+    if turnstile is not None:
+        p["serveur"]["turnstile"] = turnstile
+    if recaptcha is not None:
+        p["serveur"]["recaptcha"] = recaptcha
+    if proposes is not None:
+        p["serveur"]["avis_proposes"] = proposes
+    return p
+
+
+class E1Turnstile(unittest.TestCase):
+    def test_sans_defi(self):
+        v = critere(passage(), "E1")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("sans défi interactif en 1,8 s", v["detail"])
+
+    def test_defi_interactif(self):
+        p = avec_avis(client=avis_client(turnstile={"interactif": True, "etat": "attend une interaction", "jeton": False}),
+                      turnstile={})
+        p["serveur"].pop("turnstile")
+        v = critere(p, "E1")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("défi interactif", v["detail"])
+
+    def test_refus(self):
+        p = avec_avis(client=avis_client(turnstile={"code": "600010", "erreur": "refus ou erreur", "jeton": False}))
+        p["serveur"].pop("turnstile")
+        self.assertIn("code 600010", detail(p, "E1"))
+
+    def test_erreur_de_configuration(self):
+        p = avec_avis(client=avis_client(turnstile={"code": "110200", "jeton": False}))
+        p["serveur"].pop("turnstile")
+        self.assertEqual(critere(p, "E1")["statut"], regles.NON_MESURE)
+
+    def test_jeton_refuse_ou_rejoue(self):
+        d = detail(avec_avis(turnstile=verif_turnstile(succes=False, codes=["invalid-input-response"])), "E1")
+        self.assertIn("jeton refusé par cloudflare (invalid-input-response)", d)
+        self.assertIn("autre passage", detail(avec_avis(turnstile=verif_turnstile(cdata_ok=False)), "E1"))
+        p = avec_avis(turnstile=verif_turnstile(succes=False, codes=["timeout-or-duplicate"]))
+        self.assertEqual(critere(p, "E1")["statut"], regles.NON_MESURE)
+
+    def test_non_configure_et_passage_ancien(self):
+        p = avec_avis(proposes={"turnstile": False, "recaptcha": False})
+        self.assertIn("clés absentes", critere(p, "E1")["detail"])
+        p = passage()
+        del p["serveur"]["avis_proposes"]
+        self.assertIn("avant le lot 9", critere(p, "E1")["detail"])
+
+    def test_cles_d_essai(self):
+        self.assertIn("(clés d'essai)", critere(avec_avis(turnstile=verif_turnstile(essai=True)), "E1")["detail"])
+
+
+class E2Recaptcha(unittest.TestCase):
+    def test_score_humain(self):
+        v = critere(passage(), "E2")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("Score reCAPTCHA 0,9 sur 1", v["detail"])
+
+    def test_score_de_robot(self):
+        v = critere(avec_avis(recaptcha=verif_recaptcha(score=0.3)), "E2")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("robot probable (seuil 0,7)", v["detail"])
+
+    def test_quota_depasse(self):
+        v = critere(avec_avis(recaptcha=verif_recaptcha(quota=True)), "E2")
+        self.assertEqual(v["statut"], regles.NON_MESURE)
+        self.assertIn("Quota gratuit", v["detail"])
+
+    def test_pas_de_jeton(self):
+        p = avec_avis(client=avis_client(recaptcha={"jeton": False, "erreur": "script bloqué ou injoignable"}))
+        self.assertEqual(critere(p, "E2")["statut"], regles.NON_MESURE)
+
+    def test_jeton_refuse_ou_autre_action(self):
+        p = avec_avis(recaptcha=verif_recaptcha(succes=False, codes=["invalid-input-secret"]))
+        self.assertIn("invalid-input-secret", critere(p, "E2")["detail"])
+        self.assertEqual(critere(avec_avis(recaptcha=verif_recaptcha(action="login")), "E2")["statut"], regles.NON_MESURE)
