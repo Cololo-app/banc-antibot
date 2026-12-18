@@ -1,8 +1,9 @@
 # Banc anti-bot : plan en lots (validé par Bastien le 17/12/2026)
 
 > **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lot 6 le 18/12 (H7 à H10).
-> Recette : santé du banc au vert ; le MCP Camoucat n'est plus repéré que par A10 (DNS de Google
-> au lieu de celui de Free, réglage du 3proxy de Master Proxy ; voir « Constats »).
+> Recette du 18/12 : 10 contrôles sur 10 au vert ; **le MCP Camoucat passe pour un humain,
+> 20 critères sur 20** (A10 compris : le 3proxy résout maintenant par les DNS de Free ; voir
+> « Constats »).
 > Au lot 6, quatre indices de navigateur sans affichage sont passés dans H8, pour ne compter
 > qu'une fois : écran 800×600, fenêtre nulle et notifications incohérentes (avant dans H4),
 > carte graphique logicielle ou virtuelle (avant dans H6).
@@ -21,6 +22,11 @@
 | 17/12 | Banc, notre STUN | Le premier passage du MCP après l'ouverture du port montrait l'UDP partant du hub : fausse fuite, car notre serveur tourne sur la machine du bot, et Camoucat joint ses propres adresses en direct. Corrigé : STUN publics et nôtre interrogés à part, paquets locaux sans valeur de preuve, adresse leurre contre la réécriture. |
 | 17/12 | Chrome du hub, bruit injecté | Contrôle du banc : un bruit stable sur le canvas et l'audio (façon Brave) est vu « brouillé » par H5, les fonctions réécrites par H3, une fausse carte NVIDIA par H6 (impossible sous Linux, contredite par le vendeur, absente du Worker). |
 | 17/12 | Chrome du hub sans fenêtre | Repéré : « HeadlessChrome » dans le User-Agent (H2), Accept-Language `fr-FR,fr` mais `navigator.languages` = `fr-FR` (A4), fenêtre extérieure = page (pas d'onglets ni de barre d'adresse : indice pour le lot 6), carte graphique logicielle SwiftShader (H6). Aucun mensonge (H3), aucun bruit (H5). |
+| 18/12 | MCP Camoucat (modem Free 1, IP 37.167.39.82) | **Passe pour un humain, 20 critères sur 20** (passage 20261218-081008-268f76). H7 à H10 réussis : webdriver faux dans la page, l'iframe et le Worker, aucune trace d'outil, journal de la console lu par personne, BotD et fpscanner « pas un robot », les 4 ressources témoins chargées par le moteur avec les bons en-têtes (favicon 1 s après la page). Le MCP lit la page depuis un monde isolé : les pièges ne voient rien. |
+| 18/12 | MCP Camoucat | **A10 réussi** : 7 résolveurs DNS de Free (213.36.16.x et 213.36.17.x, AS12322) au lieu de Google : le 3proxy résout maintenant par les DNS de Free. |
+| 18/12 | Chrome du hub (Playwright, sans fenêtre, puis avec fenêtre sous Xvfb) | Repéré par H7 (webdriver ; journal lu par le protocole CDP ; un `page.evaluate` vu par les pièges : « UtilityScript.evaluate »), H8 (fenêtre = page quand il n'a pas de fenêtre ; carte SwiftShader dans les deux cas) et H9 (BotD « headless_chrome » ; fpscanner hasWebdriver, hasCDP…). Il charge ses 4 ressources, favicon comprise : H10 réussi. |
+| 18/12 | Chrome lancé à la main sur le hub (Xvfb, sans pilotage) | Contrôle du banc : H7 et H10 réussis, aucune fausse alerte ; seuls H8 et H9 (fpscanner, gravité basse) tombent sur la carte logicielle SwiftShader d'un serveur sans GPU. |
+| 18/12 | Firefox de Playwright (Juggler) | webdriver vrai même lancé à la main (version modifiée pour l'automatisation), aucun plugin PDF ; journal de la console non lu ; un `page.evaluate` laisse « debugger eval code line 311 > eval » dans la pile, reconnu par les pièges. Firefox charge les 4 ressources avec les bons en-têtes (favicon : `Sec-Fetch-Dest: image`). |
 
 Une page de test qui dit si un navigateur passe pour un humain derrière nos
 proxys mobiles, sur deux axes :
