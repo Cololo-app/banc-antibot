@@ -2,6 +2,8 @@
 
 - ``/``                         page de test : ouvre un passage, pose un cookie, affiche la boîte
 - ``/api/passages/{id}/signaux`` mesures du navigateur (JSON, ou texte pour sendBeacon)
+- ``/r/{id}/{fichier}``         ressources témoins du passage (feuille de style, image, police,
+                                favicon) : le serveur note lesquelles le navigateur charge (H10)
 - ``/passages/``                historique (mot de passe), ``/passages/{id}`` et ``{id}.json``
 - ``/passages.json``            derniers passages en JSON (mot de passe), ``?etiquette=`` pour filtrer
 - ``/sante``                    état du service, pour la recette
@@ -218,10 +220,12 @@ async def attendre_fiche_ip(ident: str, delai: float = 6.0) -> None:
 
 
 def fiche_ip(p: dict[str, Any]) -> dict[str, Any]:
+    """Ce que le serveur a vu du passage, renvoyé à la page après chaque envoi pour l'affichage."""
     serveur = p.get("serveur") or {}
     return {"ip_info": serveur.get("ip_info"), "proxycheck": serveur.get("proxycheck"),
             "horloge_ecart_ms": serveur.get("horloge_ecart_ms"),
-            "reseau_webrtc": serveur.get("reseau_webrtc"), "resolveurs": serveur.get("resolveurs")}
+            "reseau_webrtc": serveur.get("reseau_webrtc"), "resolveurs": serveur.get("resolveurs"),
+            "ressources": serveur.get("ressources")}
 
 
 # --------------------------------------------------------------------------------------------
@@ -295,7 +299,7 @@ async def page_test(request: Request) -> Response:
         "user_agent": request.headers.get("user-agent"),
         "en_tetes": en_tetes_masques(request),
         "serveur": {"chemin": chemin[:300], "envois": 0, "ips_vues": [], "cookie_retour": False,
-                    "ip_info": bases_ip.fiche_locale(ip)},
+                    "ip_info": bases_ip.fiche_locale(ip), "temoins": True},
         "signaux": {},
     }
     base.creer(passage)
@@ -356,6 +360,43 @@ async def recevoir_signaux(request: Request) -> Response:
     if fin:
         log.info("passage %s : %s (%s)", ident, verdicts["statut"], ", ".join(verdicts["echecs"]) or "aucun échec")
     return JSONResponse(verdicts | {"fiche_ip": fiche_ip(p)}, headers={"Cache-Control": "no-store"})
+
+
+# --------------------------------------------------------------------------------------------
+# Ressources témoins (H10) : une adresse propre au passage, jamais en cache
+# --------------------------------------------------------------------------------------------
+TEMOINS = {"style.css": "text/css", "image.png": "image/png", "police.woff": "font/woff",
+           "favicon.svg": "image/svg+xml"}
+FICHIERS_TEMOINS = {"image.png": (DOSSIER / "temoins" / "image.png").read_bytes(),
+                    "police.woff": (DOSSIER / "temoins" / "police.woff").read_bytes(),
+                    "favicon.svg": (DOSSIER / "static" / "favicon.svg").read_bytes()}
+
+
+def feuille_temoin(ident: str) -> bytes:
+    """La police témoin s'applique au titre, avec repli sur la police système : le navigateur la
+    télécharge pour savoir quels caractères elle couvre, sans rien changer à l'affichage."""
+    return (f"/* Feuille témoin du passage {ident} (critère H10). */\n"
+            f'@font-face {{ font-family: "Banc Temoin"; src: url("/r/{ident}/police.woff") format("woff"); '
+            "font-display: swap; }\n"
+            'h1 { font-family: "Banc Temoin", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", '
+            "Arial, sans-serif; }\n").encode()
+
+
+async def ressource_temoin(request: Request) -> Response:
+    ident, nom = request.path_params["id"], request.path_params["nom"]
+    if not ID_PASSAGE.match(ident) or nom not in TEMOINS:
+        return PlainTextResponse("Introuvable.", status_code=404)
+    ip = ip_client(request)
+    if limiteur.depasse("envoi", ip, config.LIMITE_ENVOIS_MINUTE):
+        return PlainTextResponse("Trop de demandes depuis cette adresse.", status_code=429)
+    if request.method == "GET":
+        h = request.headers
+        base.noter_ressource(ident, nom, {
+            "ip": ip, "dest": h.get("sec-fetch-dest"), "mode": h.get("sec-fetch-mode"), "site": h.get("sec-fetch-site"),
+            "accept": (h.get("accept") or "")[:100], "user_agent": h.get("user-agent"),
+            "cookie": request.cookies.get(COOKIE) == ident})
+    corps = feuille_temoin(ident) if nom == "style.css" else FICHIERS_TEMOINS[nom]
+    return Response(corps, media_type=TEMOINS[nom], headers={"Cache-Control": "no-store"})
 
 
 # --------------------------------------------------------------------------------------------
@@ -495,6 +536,7 @@ class EnTetesSecurite:
 routes = [
     Route("/", page_test),
     Route("/api/passages/{id}/signaux", recevoir_signaux, methods=["POST"]),
+    Route("/r/{id}/{nom}", ressource_temoin, methods=["GET", "HEAD"]),
     Route("/passages", vers_liste),
     Route("/passages/", liste_passages),
     Route("/passages.json", liste_json),

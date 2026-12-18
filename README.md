@@ -29,7 +29,7 @@ un tiret gris quand la mesure n'a pas pu se faire (ni pour ni contre). Résultat
 anonymat et humanisation. Quand tout est mesuré, la page ajoute la ligne `#verdict-final`
 (attributs `data-statut` = `humain` ou `robot`, et `data-echecs`).
 
-Critères en place (lots 1 à 5) :
+Critères en place (lots 1 à 6) :
 
 | Code | Critère | Comment |
 |---|---|---|
@@ -38,7 +38,7 @@ Critères en place (lots 1 à 5) :
 | A3 | Pays, fuseau et horloge cohérents | pays de l'IP = `BANC_PAYS_ATTENDU` (FR) ; fuseau du navigateur parmi ceux du pays (`zone.tab`) ; `getTimezoneOffset()` conforme au fuseau ; horloge à moins de 60 s de celle du serveur |
 | A4 | Langues cohérentes | `navigator.languages` non vide, égal à l'en-tête Accept-Language (sans les poids), première langue plausible pour le pays |
 | A5 | Aucun en-tête de proxy | Via, Forwarded, X-Real-IP… ; X-Forwarded-For autre que celui que pose Cloudflare |
-| A6 | Aucune adresse du hub ni du VPS des sites | IP de la connexion et valeurs des en-têtes, comparées à `BANC_ADRESSES_SURVEILLEES` |
+| A6 | Aucune adresse du hub ni du VPS des sites | IP de la connexion, valeurs des en-têtes, candidats WebRTC, UDP vu par notre STUN, résolveurs DNS et ressources témoins, comparés à `BANC_ADRESSES_SURVEILLEES` |
 | A7 | WebRTC sans fuite d'adresse | toute adresse publique trouvée = IP de la connexion (ou IPv4/IPv6 du même opérateur) ; adresses locales masquées (`.local`) ; aucun UDP parti d'ailleurs, vu par notre STUN |
 | A8 | WebRTC répond comme chez un abonné | adresse publique trouvée par STUN, celle d'où part l'UDP vu par notre serveur ; muet, absent ou adresse réécrite = échec |
 | A9 | DNS : aucune résolution par nos serveurs | résolveurs vus par ipleak.net : aucun dans `BANC_ADRESSES_SURVEILLEES` ni dans nos AS (`BANC_AS_A_NOUS`, OVH) |
@@ -46,9 +46,13 @@ Critères en place (lots 1 à 5) :
 | H1 | JavaScript, cookies et stockage acceptés | cookie du serveur revenu, cookie JavaScript, localStorage, sessionStorage, IndexedDB ; sans JavaScript au bout de 30 s : échec |
 | H2 | User-Agent cohérent | robot déclaré (curl, HeadlessChrome…) ; en-tête = `navigator.userAgent` ; moteur réel (Gecko, Blink, WebKit, `eval.toString()`) = moteur annoncé ; `platform`, `oscpu`, `vendor`, `productSub` conformes ; Client Hints et Sec-CH-UA présents si et seulement si Chromium, et d'accord avec le User-Agent |
 | H3 | Aucun mensonge détectable | ~30 getters et fonctions sensibles natifs (texte `[native code]`, aussi vu depuis un iframe ; pas de `prototype` ; refus d'un faux objet) ; rien posé sur `navigator` ou `screen` ; iframe vierge et Worker identiques à la page |
-| H4 | Écran, matériel et permissions plausibles | pas d'écran 800×600 ni de fenêtre nulle ; fenêtre ≤ écran ; rapport de pixels, couleurs et cœurs possibles ; tactile cohérent avec l'appareil ; géolocalisation, caméra et micro non pré-autorisés ; notifications cohérentes |
+| H4 | Écran, matériel et permissions plausibles | fenêtre ≤ écran ; rapport de pixels, couleurs et cœurs possibles ; tactile cohérent avec l'appareil ; géolocalisation, caméra et micro non pré-autorisés |
 | H5 | Canvas, WebGL et audio lus sans bruit | valeurs connues dessinées puis relues (aplats, signal audio), deux fois : un écart = « brouillé » (même un bruit stable, façon Brave), deux lectures différentes = « instable » ; refus ou absence = échec |
-| H6 | Polices, carte graphique et voix cohérentes | polices propres au système annoncé ; carte graphique possible sur ce système (Direct3D sous Windows), ni logicielle ni virtuelle, accordée au vendeur et identique dans un Worker ; voix Microsoft sous Windows |
+| H6 | Polices, carte graphique et voix cohérentes | polices propres au système annoncé ; carte graphique possible sur ce système (Direct3D sous Windows), accordée au vendeur et identique dans un Worker ; voix Microsoft sous Windows |
+| H7 | Aucune trace d'automatisation | `navigator.webdriver` faux dans la page, un iframe et un Worker, et propriété d'origine (ni supprimée ni redéfinie) ; aucun nom laissé par Selenium, ChromeDriver, WebDriver, Playwright, Puppeteer, PhantomJS… ; journal de la console lu par personne (sinon : protocole CDP actif, ou outils de développement ouverts) ; pièges : aucun script de Playwright ou de Puppeteer qui lit la page depuis la page (pile d'appels marquée), même après le verdict |
+| H8 | Aucun indice de navigateur sans affichage | fenêtre extérieure plus grande que la page (onglets, barre d'adresse) sur ordinateur ; pas de fenêtre nulle ni d'écran 800×600 ; notifications cohérentes ; carte graphique matérielle (ni SwiftShader, llvmpipe, VMware…) ; Client Hints sans « HeadlessChrome » ; plugins PDF présents (Chrome, Firefox) ; `window.chrome` présent sur Chrome |
+| H9 | BotD et fpscanner : pas un robot | deux détecteurs libres (licence MIT) hébergés ici, sans aucun envoi ailleurs : BotD 2.0.0 (18 détecteurs) et fpscanner 1.0.8 (21 règles) |
+| H10 | Ressources chargées comme un navigateur | feuille de style, image du titre et sa police, propres au passage (`/r/<passage>/…`, jamais en cache), chargées par le moteur du navigateur : bons `Sec-Fetch-Dest`, même User-Agent, même IP ; la favicon est notée, sans échec si elle arrive tard |
 
 Les règles sont dans `banc/regles.py`, côté serveur : la page envoie des mesures brutes. Les
 verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
@@ -70,6 +74,17 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
   dans ufw), dans le même service. Il voit de quelle adresse part vraiment l'UDP, même quand le
   navigateur réécrit celle qu'il annonce (Camoucat). La page lui envoie l'identifiant du passage
   par une demande « turn: » ; il note l'adresse et refuse toute allocation : il ne relaie rien.
+- `banc/static/mesures/automatisation.js` (H7 à H9) : webdriver, traces des outils, journal de
+  la console, puis BotD et fpscanner (`banc/static/vendor/`, avec leurs licences MIT), chargés à
+  la demande ; BotD avec `monitoring: false` (aucun envoi à FingerprintJS) ; fpscanner remplace
+  `Error.prepareStackTrace` sans le remettre : on le remet. `banc/static/pieges.js` double les
+  lectures de `document` (`querySelector`…, `innerText` de `<body>`…) d'un relevé de la pile
+  d'appels, toute la visite : une trace nouvelle part au serveur (groupe `pieges`), même après
+  le verdict final, qui est alors mis à jour.
+- Ressources témoins (H10) : `/r/<passage>/style.css` (écrite à la volée), `image.png`,
+  `police.woff` et `favicon.svg` (`banc/temoins/`, fabriquées par `deploy/fabriquer-temoins.py`,
+  police dessinée pour le banc), servies sans cache ; le serveur note la première demande de
+  chacune (en-têtes Sec-Fetch, Accept, User-Agent, IP, délai).
 - `banc/fuseaux.py` : fuseaux par pays et alias, lus dans `/usr/share/zoneinfo`.
 - `banc/navigateur.py` : décodage du User-Agent (navigateur, moteur, système, appareil, appli,
   robot) et valeurs attendues par système et par moteur.

@@ -8,7 +8,8 @@ from banc import regles
 from banc.base import maintenant
 from banc.ip import classer_as
 from tests.outils import (FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, IP_VPS, LEURRE, UA_CHROME, UA_FIREFOX, avis,
-                          empreinte_windows, FICHE_GOOGLE, SIGNAUX_DNS, candidat, geo_paris, identite_chrome, identite_firefox, observations, signaux_webrtc)
+                          automatisation_ok, empreinte_windows, FICHE_GOOGLE, SIGNAUX_DNS, candidat, geo_paris, identite_chrome,
+                          identite_firefox, observations, ressources_ok, signaux_webrtc)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -16,14 +17,18 @@ EN_TETES_FR = [["host", "antibot.naturef.fr"], ["accept-language", "fr-FR,fr;q=0
 
 
 def passage(ip=IP_FREE, en_tetes=None, signaux=None, cookie_retour=True, age_s=1.0, fin=True,
-            fiche=None, avis_ip="defaut", ecart_ms=150, ua=UA_FIREFOX, reseau=None):
+            fiche=None, avis_ip="defaut", ecart_ms=150, ua=UA_FIREFOX, reseau=None, ressources="defaut"):
     """Par défaut : un abonné Free Mobile à Paris, Firefox honnête, mesures terminées."""
     cree = maintenant() - timedelta(seconds=age_s)
     if signaux is None:
         signaux = {"socle": SOCLE_OK, "identite": identite_firefox(), "empreinte": empreinte_windows(),
-                   "webrtc": signaux_webrtc(), "dns": SIGNAUX_DNS, "geo": geo_paris()}
+                   "automatisation": automatisation_ok(), "webrtc": signaux_webrtc(), "dns": SIGNAUX_DNS,
+                   "geo": geo_paris()}
+    if ressources == "defaut":
+        ressources = ressources_ok(ip) if signaux else {}
     serveur = {"cookie_retour": cookie_retour, "ip_info": fiche if fiche is not None else dict(FICHE_FREE, ip=ip),
-               "proxycheck": avis() if avis_ip == "defaut" else avis_ip, "horloge_ecart_ms": ecart_ms}
+               "proxycheck": avis() if avis_ip == "defaut" else avis_ip, "horloge_ecart_ms": ecart_ms,
+               "temoins": True, "ressources": ressources}
     serveur.update(reseau or observations())
     if fin and signaux:
         serveur["fin_le"] = maintenant().isoformat()
@@ -244,7 +249,7 @@ class Synthese(unittest.TestCase):
         v = regles.evaluer(passage())
         self.assertEqual(v["statut"], "humain", v["echecs"])
         self.assertEqual(v["libelle"], "Passe pour un humain")
-        self.assertEqual(v["resume_niveaux"], "Anonymat 10/10 · Humanisation 6/6")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 10/10 · Humanisation 10/10")
 
     def test_en_cours(self):
         self.assertEqual(regles.evaluer(passage(age_s=1, signaux={}, fin=False))["statut"], "en_cours")
@@ -253,8 +258,8 @@ class Synthese(unittest.TestCase):
         v = regles.evaluer(passage(ip=IP_HUB, fiche=FICHE_OVH, avis_ip=avis("Hosting", "hebergeur"),
                                    age_s=40, signaux={}, fin=False, ua="python-httpx/0.29.0"))
         self.assertEqual(v["statut"], "robot")
-        self.assertEqual(v["echecs"], ["A1", "A6", "H1", "H2"])
-        self.assertIn("10 non mesurés", v["resume_niveaux"])     # A3, A4, A7 à A10, H3 à H6
+        self.assertEqual(v["echecs"], ["A1", "A6", "H1", "H2", "H10"])
+        self.assertIn("13 non mesurés", v["resume_niveaux"])     # A3, A4, A7 à A10, H3 à H9
 
     def test_regle_en_erreur_ne_casse_pas_la_synthese(self):
         p = passage()
@@ -354,25 +359,16 @@ class H4EcranMateriel(unittest.TestCase):
         v = critere(passage(), "H4")
         self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
 
-    def test_ecran_par_defaut_sans_affichage(self):
+    def test_indices_sans_affichage_comptes_dans_h8_seulement(self):
         i = identite_firefox(ecran={"largeur": 800, "hauteur": 600, "largeur_dispo": 800, "hauteur_dispo": 600,
-                                    "interieur": [800, 600], "exterieur": [800, 600]})
-        v = critere(avec_identite(i), "H4")
-        self.assertEqual(v["statut"], regles.ECHEC)
-        self.assertIn("800×600", v["detail"])
-
-    def test_fenetre_nulle(self):
-        v = critere(avec_identite(identite_firefox(ecran={"exterieur": [0, 0]})), "H4")
-        self.assertIn("fenêtre de taille nulle", v["detail"].lower())
+                                    "interieur": [800, 600], "exterieur": [0, 0]},
+                             permissions={"notification": "denied", "notifications": "prompt"})
+        self.assertEqual(critere(avec_identite(i), "H4")["statut"], regles.REUSSI)
 
     def test_geolocalisation_deja_accordee(self):
         v = critere(avec_identite(identite_firefox(permissions={"geolocation": "granted"})), "H4")
         self.assertEqual(v["statut"], regles.ECHEC)
         self.assertIn("géolocalisation déjà autorisée", v["detail"].lower())
-
-    def test_notifications_incoherentes(self):
-        i = identite_firefox(permissions={"notification": "denied", "notifications": "prompt"})
-        self.assertIn("notifications incohérentes", critere(avec_identite(i), "H4")["detail"].lower())
 
     def test_mobile_sans_tactile(self):
         ua = "Mozilla/5.0 (Android 14; Mobile; rv:159.0) Gecko/159.0 Firefox/159.0"
@@ -415,12 +411,12 @@ class H6Systeme(unittest.TestCase):
         self.assertIn("25 polices Windows sur 25", v["detail"])
         self.assertIn("2 voix Microsoft", v["detail"])
 
-    def test_carte_logicielle(self):
+    def test_carte_logicielle_comptee_dans_h8_seulement(self):
         carte = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
-        v = critere(avec_empreinte(webgl={"carte": carte, "vendeur": "Google Inc. (Google)"},
-                                   carte_worker={"carte": carte, "vendeur": "Google Inc. (Google)"}), "H6")
-        self.assertEqual(v["statut"], regles.ECHEC)
-        self.assertIn("SwiftShader", v["detail"])
+        p = avec_empreinte(webgl={"carte": carte, "vendeur": "Google Inc. (Google)"},
+                           carte_worker={"carte": carte, "vendeur": "Google Inc. (Google)"})
+        self.assertEqual(critere(p, "H6")["statut"], regles.REUSSI)        # pas « sans Direct3D » en plus
+        self.assertIn("SwiftShader", critere(p, "H8")["detail"])
 
     def test_mesa_sur_un_windows_annonce(self):
         carte = "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)"
@@ -555,3 +551,180 @@ class A9A10DNS(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------------------------
+# Lot 6 : automatisation, navigateur sans affichage, détecteurs libres, ressources
+# --------------------------------------------------------------------------------------------
+def avec_automatisation(identite=None, empreinte=None, pieges=None, ua=UA_FIREFOX, en_tetes=None, **changes):
+    signaux = {"socle": SOCLE_OK, "identite": identite or identite_firefox(), "empreinte": empreinte or empreinte_windows(),
+               "automatisation": automatisation_ok(**changes), "geo": geo_paris()}
+    if pieges is not None:
+        signaux["pieges"] = {"traces": pieges}
+    return passage(signaux=signaux, ua=ua, en_tetes=en_tetes)
+
+
+class H7Automatisation(unittest.TestCase):
+    def test_navigateur_ordinaire(self):
+        v = critere(passage(), "H7")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+
+    def test_webdriver(self):
+        v = critere(avec_automatisation(webdriver={"page": True, "iframe": True, "worker": True}), "H7")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("navigator.webdriver vaut true", v["detail"])
+
+    def test_webdriver_cache_dans_la_page_seulement(self):
+        v = critere(avec_automatisation(webdriver={"worker": True}), "H7")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("dans un Worker, alors que la page le cache", v["detail"])
+
+    def test_propriete_supprimee(self):
+        v = critere(avec_automatisation(webdriver={"page": None, "dans_prototype": False, "getter": False}), "H7")
+        self.assertIn("propriété navigator.webdriver supprimée".lower(), v["detail"].lower())
+
+    def test_traces_de_selenium_et_playwright(self):
+        traces = [{"outil": "ChromeDriver", "ou": "window", "nom": "cdc_adoQpoasnfa76pfcZLmcfl_Array"},
+                  {"outil": "Playwright", "ou": "window", "nom": "__pwInitScripts"}]
+        v = critere(avec_automatisation(traces=traces), "H7")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("traces de ChromeDriver".lower(), v["detail"].lower())
+        self.assertIn("__pwInitScripts", v["detail"])
+
+    def test_journal_de_la_console_lu(self):
+        v = critere(avec_automatisation(cdp={"pile": True, "getter": False}), "H7")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("journal de la console est lu", v["detail"])
+
+    def test_script_playwright_dans_la_page_apres_le_verdict(self):
+        pieges = [{"outil": "Playwright", "appel": "body.innerText", "extrait": "at UtilityScript.evaluate (<anonymous>:2:3)"}]
+        v = critere(avec_automatisation(pieges=pieges), "H7")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("script de Playwright exécuté dans la page (body.innerText)".lower(), v["detail"].lower())
+
+    def test_appel_anonyme_pour_information_seulement(self):
+        pieges = [{"outil": None, "anonyme": True, "appel": "document.querySelector", "extrait": "at <anonymous>:1:10"}]
+        self.assertEqual(critere(avec_automatisation(pieges=pieges), "H7")["statut"], regles.REUSSI)
+
+
+class H8SansAffichage(unittest.TestCase):
+    def test_pc_ordinaire(self):
+        v = critere(passage(), "H8")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("fenêtre 1536×816 pour une page de 1536×730", v["detail"])
+
+    def test_fenetre_sans_barre_d_onglets(self):
+        i = identite_firefox(ecran={"interieur": [1280, 720], "exterieur": [1280, 720]})
+        v = critere(avec_automatisation(identite=i), "H8")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("sans barre d'onglets ni d'adresse", v["detail"])
+
+    def test_mobile_sans_bordure_n_est_pas_un_indice(self):
+        ua = "Mozilla/5.0 (Android 14; Mobile; rv:159.0) Gecko/159.0 Firefox/159.0"
+        i = identite_firefox(ecran={"interieur": [412, 915], "exterieur": [412, 915]})
+        self.assertEqual(critere(avec_automatisation(identite=i, ua=ua), "H8")["statut"], regles.REUSSI)
+
+    def test_ecran_par_defaut_fenetre_nulle_et_notifications(self):
+        i = identite_firefox(ecran={"largeur": 800, "hauteur": 600, "exterieur": [0, 0]},
+                             permissions={"notification": "denied", "notifications": "prompt"})
+        v = critere(avec_automatisation(identite=i), "H8")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        for morceau in ("fenêtre de taille nulle", "800×600", "notifications incohérentes"):
+            self.assertIn(morceau, v["detail"].lower() if morceau[0].islower() else v["detail"])
+
+    def test_chrome_sans_affichage(self):
+        carte = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+        i = identite_chrome(client_hints={"marques": ["HeadlessChrome 142", "Chromium 142"], "mobile": False,
+                                          "plateforme": "Windows"})
+        i["navigateur"]["plugins"] = 0
+        v = critere(avec_automatisation(identite=i, empreinte=empreinte_windows(webgl={"carte": carte}), ua=UA_CHROME,
+                                        chrome_objet="undefined"), "H8")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        for morceau in ("SwiftShader", "HeadlessChrome", "aucun plugin", "window.chrome absent"):
+            self.assertIn(morceau, v["detail"])
+
+    def test_chrome_ordinaire(self):
+        v = critere(avec_automatisation(identite=identite_chrome(), ua=UA_CHROME, chrome_objet="object"), "H8")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+
+
+class H9DetecteursLibres(unittest.TestCase):
+    def test_pas_un_robot(self):
+        v = critere(passage(), "H9")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("BotD (18 détecteurs) et fpscanner (21 règles) : pas un robot", v["detail"])
+
+    def test_botd_et_fpscanner_voient_un_robot(self):
+        v = critere(avec_automatisation(
+            botd={"robot": True, "type": "headless_chrome", "detections": ["detectWebDriver (headless_chrome)"]},
+            fpscanner={"robot": True, "detections": [{"nom": "hasWebdriver", "gravite": "high"},
+                                                     {"nom": "hasCDP", "gravite": "high"}]}), "H9")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("BotD : robot « headless_chrome »", v["detail"])
+        self.assertIn("hasCDP (high)", v["detail"])
+
+    def test_un_detecteur_en_erreur(self):
+        v = critere(avec_automatisation(fpscanner={"erreur": "pas de réponse en 5 s", "robot": None}), "H9")
+        self.assertEqual(v["statut"], regles.REUSSI)
+        self.assertIn("fpscanner : pas de réponse en 5 s", v["detail"])
+
+    def test_les_deux_en_erreur(self):
+        a = avec_automatisation()
+        a["signaux"]["automatisation"]["botd"] = {"erreur": "TypeError"}
+        a["signaux"]["automatisation"]["fpscanner"] = {"erreur": "TypeError"}
+        self.assertEqual(critere(a, "H9")["statut"], regles.NON_MESURE)
+
+
+EN_TETES_NAVIGATEUR = EN_TETES_FR + [["sec-fetch-dest", "document"], ["sec-fetch-mode", "navigate"]]
+
+
+class H10Ressources(unittest.TestCase):
+    def test_toutes_chargees(self):
+        v = critere(passage(en_tetes=EN_TETES_NAVIGATEUR), "H10")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("Feuille de style, image, police, favicon chargées", v["detail"])
+
+    def test_favicon_tardive_n_est_pas_un_echec(self):
+        v = critere(passage(ressources=ressources_ok(sauf=("favicon.svg",))), "H10")
+        self.assertEqual(v["statut"], regles.REUSSI)
+        self.assertIn("favicon pas (encore) demandée", v["detail"])
+
+    def test_images_et_polices_bloquees(self):
+        v = critere(passage(ressources=ressources_ok(sauf=("image.png", "police.woff"))), "H10")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("Image, police non chargées (chargement bloqué)", v["detail"])
+
+    def test_rien_charge_mais_javascript_execute(self):
+        v = critere(passage(ressources={}), "H10")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("chargements bloqués", v["detail"])
+
+    def test_en_attente_puis_client_sans_rendu(self):
+        self.assertEqual(critere(passage(signaux={}, fin=False, ressources={}), "H10")["statut"], regles.EN_ATTENTE)
+        v = critere(passage(signaux={}, fin=False, age_s=40, ressources={}), "H10")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("client sans moteur de rendu", v["detail"])
+
+    def test_ressource_demandee_par_un_script(self):
+        r = ressources_ok(**{"image.png": {"dest": "empty", "mode": "cors"}})
+        v = critere(passage(ressources=r, en_tetes=EN_TETES_NAVIGATEUR), "H10")
+        self.assertEqual(v["statut"], regles.ECHEC)
+        self.assertIn("image demandée comme « empty » au lieu de « image »".lower(), v["detail"].lower())
+
+    def test_sans_en_tetes_sec_fetch_alors_que_la_page_en_avait(self):
+        r = ressources_ok(**{"style.css": {"dest": None}})
+        v = critere(passage(ressources=r, en_tetes=EN_TETES_NAVIGATEUR), "H10")
+        self.assertIn("feuille de style demandée sans les en-têtes Sec-Fetch".lower(), v["detail"].lower())
+
+    def test_autre_client_et_autre_adresse(self):
+        r = ressources_ok(**{"police.woff": {"ua_identique": False, "ip": IP_HUB, "autre_ip": True}})
+        p = passage(ressources=r)
+        v = critere(p, "H10")
+        self.assertIn("police demandée avec un autre User-Agent".lower(), v["detail"].lower())
+        self.assertIn(f"police chargée depuis une autre adresse ({IP_HUB})", v["detail"])
+        self.assertIn("police.woff est chargée depuis « hub »", critere(p, "A6")["detail"])
+
+    def test_passage_d_avant_le_lot_6(self):
+        p = passage()
+        del p["serveur"]["temoins"]
+        self.assertEqual(critere(p, "H10")["statut"], regles.NON_MESURE)

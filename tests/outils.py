@@ -157,3 +157,44 @@ def observations(sources=({"ip": IP_FREE, "port": 51999, "preuve": "identifiant 
                               "annoncees_pour_le_leurre": list(annoncees)},
             "resolveurs": resolveurs if resolveurs is not None else
             [{"ip": "212.27.40.240", "as": 12322, "operateur": "Free SAS", "pays_code": "FR", "surveillee": None, "nombre": 4}]}
+
+
+# --- Automatisation et ressources d'un navigateur ordinaire (lot 6) ------------------------------
+def automatisation_ok(**changes):
+    a = {
+        "webdriver": {"page": False, "dans_prototype": True, "getter": True, "propre": False, "iframe": False,
+                      "worker": False},
+        "traces": [],
+        "cdp": {"pile": None, "getter": False},
+        "chrome_objet": "undefined",
+        "focus": True,
+        "visibilite": "visible",
+        "peripheriques": {"hautparleurs": 1, "micros": 1, "cameras": 1},
+        "botd": {"robot": False, "type": None, "detections": [], "detecteurs": 18, "duree_ms": 12},
+        "fpscanner": {"robot": False, "detections": [], "regles": 21, "fsid": "FS1_000000000000000000000_00000h0000",
+                      "duree_ms": 310},
+        "duree_ms": 420,
+    }
+    for cle, valeur in changes.items():
+        a[cle] = {**a[cle], **valeur} if isinstance(valeur, dict) and isinstance(a.get(cle), dict) else valeur
+    return a
+
+
+DESTINATIONS = {"style.css": "style", "image.png": "image", "police.woff": "font", "favicon.svg": "image"}
+
+
+def ressources_ok(ip=IP_FREE, sauf=(), **changes):
+    """Les quatre ressources témoins, chargées par le moteur du navigateur (ou toutes sauf `sauf`)."""
+    r = {nom: {"ip": ip, "dest": dest, "mode": "cors" if dest == "font" else "no-cors", "site": "same-origin",
+               "accept": "*/*", "cookie": True, "ms": 120 + 40 * i, "nombre": 1, "ua_identique": True, "autre_ip": False}
+         for i, (nom, dest) in enumerate(DESTINATIONS.items()) if nom not in sauf}
+    for nom, valeur in changes.items():
+        r[nom] = {**r[nom], **valeur}
+    return r
+
+
+# Ce que banc.js envoie au serveur, et les en-têtes du moteur pour chaque ressource témoin.
+EN_TETES_RESSOURCES = {"style.css": {"Sec-Fetch-Dest": "style", "Sec-Fetch-Mode": "no-cors", "Accept": "text/css,*/*;q=0.1"},
+                       "image.png": {"Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors", "Accept": "image/avif,image/webp,*/*"},
+                       "police.woff": {"Sec-Fetch-Dest": "font", "Sec-Fetch-Mode": "cors", "Accept": "application/font-woff2;q=1.0,*/*;q=0.8"},
+                       "favicon.svg": {"Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors", "Accept": "image/avif,image/webp,*/*"}}

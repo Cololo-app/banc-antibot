@@ -8,12 +8,14 @@ clients : un client sans JavaScript, le Chrome du hub sans fenêtre, et le MCP C
 un modem Free (connecteur « Navigateur + proxy », appelé sur 127.0.0.1:8110). Chaque lot ajoute
 ses contrôles. Résultat dans var/recette/derniere.json.
 
-Attendus (lots 1 à 5) :
+Attendus (lots 1 à 6) :
 - client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript), H2 (User-Agent
-  de robot), A1 (IP d'hébergeur OVH) et A6 (hub) ;
-- Chrome du hub sans fenêtre : H1, A5, A8, H3 et H5 réussis (un vrai Chrome ne ment pas, n'ajoute
-  pas de bruit, et notre STUN voit son UDP), A1, A6, A9 (DNS résolu par OVH), H2
-  (« HeadlessChrome ») et H6 (carte graphique logicielle SwiftShader) en échec ;
+  de robot), H10 (aucune ressource chargée), A1 (IP d'hébergeur OVH) et A6 (hub) ;
+- Chrome du hub sans fenêtre : H1, A5, A8, H3, H5 et H10 réussis (un vrai Chrome ne ment pas,
+  n'ajoute pas de bruit, charge ses ressources, et notre STUN voit son UDP), A1, A6, A9 (DNS résolu
+  par OVH), H2 (« HeadlessChrome »), H7 (webdriver, protocole CDP), H8 (pas de barre d'onglets,
+  carte SwiftShader) et H9 (BotD et fpscanner) en échec ; puis il lit la page par un script
+  (page.evaluate) : les pièges doivent nommer Playwright dans H7 ;
 - MCP Camoucat : IP Free Mobile, et le bot lit le verdict dans la page. Son verdict est une
   mesure, pas la santé du banc : « humain » = OK ; « robot » = À SURVEILLER, avec les critères en
   échec (à corriger côté MCP ou proxys, pas dans le banc).
@@ -143,10 +145,14 @@ def statiques() -> None:
     version = httpx.get(f"{PUBLIC}/sante", timeout=20).json()["statique"]
     r = httpx.get(f"{PUBLIC}/static/{version}/mesures/empreinte.js", timeout=20)
     page = httpx.get(f"{PUBLIC}/?etiquette=recette-statiques", timeout=20).text
-    ok = r.status_code == 200 and "mesurerEmpreinte" in r.text and f"/static/{version}/banc.js" in page
+    botd = httpx.get(f"{PUBLIC}/static/{version}/vendor/botd-2.0.0.esm.js", timeout=20)
+    fps = httpx.get(f"{PUBLIC}/static/{version}/vendor/fpscanner-1.0.8.es.js", timeout=20)
+    ok = (r.status_code == 200 and "mesurerEmpreinte" in r.text and f"/static/{version}/banc.js" in page
+          and "BotD v2.0.0" in botd.text and "fastBotDetection" in fps.text)
     noter("fichiers statiques versionnés", OK if ok else ECHEC,
           f"/static/{version}/ : HTTP {r.status_code}, {len(r.text)} octets ; la page charge cette version : "
-          f"{'oui' if f'/static/{version}/banc.js' in page else 'NON'}")
+          f"{'oui' if f'/static/{version}/banc.js' in page else 'NON'} ; BotD HTTP {botd.status_code}, "
+          f"fpscanner HTTP {fps.status_code}")
 
 
 @controle("notre serveur STUN")
@@ -195,7 +201,7 @@ def verifier_sans_js(etiquette: str, ouvert_a: float) -> None:
     if reste > 0:
         time.sleep(reste)
     p = attendre_passage(etiquette)
-    attendu = p["statut"] == "robot" and {"A1", "A6", "H1", "H2"} <= set(p["echecs"])
+    attendu = p["statut"] == "robot" and {"A1", "A6", "H1", "H2", "H10"} <= set(p["echecs"])
     noter("client sans JavaScript (hub)", OK if attendu else ECHEC,
           ("repéré comme attendu : " if attendu else "INATTENDU : ") + resume(p))
 
@@ -211,18 +217,24 @@ def chrome_du_hub(etiquette: str) -> None:
                 page = await nav.new_page()
                 await page.goto(f"{PUBLIC}/?etiquette={etiquette}", timeout=30_000)
                 final = await page.wait_for_selector("#verdict-final", timeout=20_000)
-                return await final.inner_text()
+                texte = await final.inner_text()
+                # Lecture de la page par un script, comme un robot ordinaire : les pièges doivent la voir.
+                await page.evaluate("document.body.innerText.length")
+                await asyncio.sleep(2)
+                return texte
             finally:
                 await nav.close()
 
     texte = asyncio.run(lancer())
     p = attendre_passage(etiquette)
-    sains = {"H1", "A5", "A8", "H3", "H5"}
-    attendu = not (sains & set(p["echecs"])) and {"A1", "A6", "A9", "H2", "H6"} <= set(p["echecs"])
+    h7 = detail(p["id"]).get("H7", {}).get("detail", "")
+    sains = {"H1", "A5", "A8", "H3", "H5", "H10"}
+    attendu = (not (sains & set(p["echecs"])) and {"A1", "A6", "A9", "H2", "H7", "H8", "H9"} <= set(p["echecs"])
+               and "script de Playwright" in h7)
     noter("Chrome du hub sans fenêtre", OK if attendu else ECHEC,
-          ("attendu (A1, A6, A9 : il sort et résout par le hub ; H2 : HeadlessChrome ; H6 : carte logicielle) : " if attendu
-           else "INATTENDU : ") + resume(p)
-          + f" · page : « {texte[:90]} »")
+          ("attendu (A1, A6, A9 : il sort et résout par le hub ; H2 : HeadlessChrome ; H7 : webdriver, CDP et "
+           "script Playwright ; H8 : sans affichage ; H9 : BotD et fpscanner) : " if attendu else "INATTENDU : ")
+          + resume(p) + f" · page : « {texte[:90]} »" + ("" if attendu else f" · H7 : {h7[:200]}"))
 
 
 class ClientMCP:

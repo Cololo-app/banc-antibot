@@ -1,8 +1,11 @@
 # Banc anti-bot : plan en lots (validé par Bastien le 17/12/2026)
 
-> **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6). Recette : santé du banc au
-> vert ; le MCP Camoucat n'est plus repéré que par A10 (DNS de Google au lieu de celui de Free,
-> réglage du 3proxy de Master Proxy ; voir « Constats »).
+> **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lot 6 le 18/12 (H7 à H10).
+> Recette : santé du banc au vert ; le MCP Camoucat n'est plus repéré que par A10 (DNS de Google
+> au lieu de celui de Free, réglage du 3proxy de Master Proxy ; voir « Constats »).
+> Au lot 6, quatre indices de navigateur sans affichage sont passés dans H8, pour ne compter
+> qu'une fois : écran 800×600, fenêtre nulle et notifications incohérentes (avant dans H4),
+> carte graphique logicielle ou virtuelle (avant dans H6).
 
 ## Constats (mesurés sur le vrai système)
 

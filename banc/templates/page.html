@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Banc anti-bot · anonymat et humanisation</title>
-<link rel="icon" href="/static/{{ v_statique }}/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/r/{{ p.id }}/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/{{ v_statique }}/banc.css">
+<link rel="stylesheet" href="/r/{{ p.id }}/style.css">
 <script type="module" src="/static/{{ v_statique }}/banc.js"></script>
 </head>
 <body data-passage="{{ p.id }}" data-stun="{{ stun }}">
 <header class="entete">
-  <h1>Banc anti-bot</h1>
+  <h1><img class="logo" src="/r/{{ p.id }}/image.png" width="32" height="32" alt="">Banc anti-bot</h1>
   <p class="sous-titre">Ce navigateur passe-t-il pour un humain ? Anonymat du réseau et humanisation du navigateur.</p>
 </header>
 <main>
@@ -74,6 +75,24 @@
       <tr><th>Empreinte de l'instantané</th><td><code id="emp-instantane">pas encore de mesure</code></td></tr>
     </table>
     <p class="note">Comme l'outil Fingerprint de Proxidize : canvas, WebGL et audio rendent des valeurs connues qui sont ensuite relues, deux fois chacune. Un écart veut dire qu'un bruit a été ajouté pour masquer l'empreinte, ce qu'aucun navigateur ordinaire ne fait. L'empreinte de l'instantané change quand l'identité du navigateur change.</p>
+  </section>
+
+  <section class="bloc" id="automatisation">
+    <h2>Automatisation et ressources</h2>
+    <table class="fiche">
+      <tr><th>navigator.webdriver</th><td id="auto-webdriver">pas encore de mesure</td></tr>
+      <tr><th>Traces des outils</th><td id="auto-traces">pas encore de mesure</td></tr>
+      <tr><th>Journal de la console</th><td id="auto-cdp">pas encore de mesure</td></tr>
+      <tr><th>Scripts du robot dans la page</th><td id="auto-pieges">aucun pour l'instant</td></tr>
+      <tr><th>Affichage et périphériques</th><td id="auto-affichage">pas encore de mesure</td></tr>
+      <tr><th>BotD 2.0.0</th><td id="auto-botd">pas encore de mesure</td></tr>
+      <tr><th>fpscanner 1.0.8</th><td id="auto-fpscanner">pas encore de mesure</td></tr>
+      <tr><th>Feuille de style</th><td id="res-style">pas encore de mesure</td></tr>
+      <tr><th>Image</th><td id="res-image">pas encore de mesure</td></tr>
+      <tr><th>Police</th><td id="res-police">pas encore de mesure</td></tr>
+      <tr><th>Favicon</th><td id="res-favicon">pas encore de mesure</td></tr>
+    </table>
+    <p class="note">Les outils de pilotage (Selenium, Puppeteer, Playwright) laissent des traces dans la page, et un programme qui les commande lit le journal de la console. Des pièges notent aussi un script du robot qui lit la page depuis la page elle-même, même après le verdict. Deux détecteurs libres tournent ici, sans rien envoyer ailleurs : <a href="https://github.com/fingerprintjs/BotD" rel="noopener">BotD</a> et <a href="https://github.com/antoinevastel/fpscanner" rel="noopener">fpscanner</a> (licence MIT). La feuille de style, l'image du titre, sa police et la favicon portent l'identifiant du passage : le serveur sait lesquelles le navigateur a vraiment chargées, et avec quels en-têtes.</p>
   </section>
 
   <section class="bloc" id="webrtc-dns">

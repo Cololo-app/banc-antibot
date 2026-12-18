@@ -157,6 +157,32 @@ class Base:
                 self._cx.commit()
         return True
 
+    def noter_ressource(self, ident: str, nom: str, vue: dict[str, Any]) -> bool:
+        """Note qu'une ressource témoin du passage a été demandée (critère H10). Faux si passage inconnu.
+
+        Seule la première demande de chaque ressource est détaillée ; les suivantes sont comptées."""
+        vue = dict(vue)
+        with self._verrou:
+            ligne = self._cx.execute("SELECT serveur, cree_le, ip, user_agent FROM passages WHERE id = ?",
+                                     (ident,)).fetchone()
+            if ligne is None:
+                return False
+            age = (maintenant() - datetime.fromisoformat(ligne["cree_le"])).total_seconds()
+            if age > 3600:
+                return False
+            serveur = json.loads(ligne["serveur"])
+            ressources = serveur.setdefault("ressources", {})
+            if nom in ressources:
+                ressources[nom]["nombre"] = min(ressources[nom].get("nombre", 1) + 1, 99)
+            else:
+                ua = vue.pop("user_agent", None)
+                ressources[nom] = vue | {"ms": round(age * 1000), "nombre": 1, "ua_identique": ua == ligne["user_agent"],
+                                         "autre_ip": vue.get("ip") != ligne["ip"]}
+            self._cx.execute("UPDATE passages SET serveur = ? WHERE id = ?",
+                             (json.dumps(serveur, ensure_ascii=False), ident))
+            self._cx.commit()
+        return True
+
     # -- cache des avis sur les IP (proxycheck.io…) ----------------------------------------
     def cache_lire(self, ip: str, source: str, duree_s: float) -> Optional[dict[str, Any]]:
         limite = time.time() - duree_s

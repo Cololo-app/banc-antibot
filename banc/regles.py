@@ -22,7 +22,7 @@ from .fuseaux import canonique, decalage_js_attendu, fuseaux_du_pays
 from .navigateur import (OSCPU_FIREFOX, PLATEFORMES, PLATEFORMES_CH, PRODUCT_SUB, VENDORS, decoder,
                          majeure)
 
-VERSION = 5
+VERSION = 6
 
 REUSSI, ECHEC, NON_MESURE, EN_ATTENTE = "reussi", "echec", "non_mesure", "en_attente"
 AXES = (("anonymat", "Anonymat"), ("humanisation", "Humanisation"))
@@ -144,6 +144,10 @@ def a6_adresses_surveillees(p: dict[str, Any], quand: datetime) -> tuple[str, st
         nom = _surveillee(x.get("ip", ""))
         if nom:
             vues.append(f"la résolution DNS passe par « {nom} » ({x['ip']})")
+    for fichier, r in ((p.get("serveur") or {}).get("ressources") or {}).items():
+        nom = _surveillee(str(r.get("ip") or ""))
+        if nom and r["ip"] != p["ip"]:
+            vues.append(f"la ressource {fichier} est chargée depuis « {nom} » ({r['ip']})")
     if vues:
         texte = " ; ".join(dict.fromkeys(vues))
         return ECHEC, texte[0].upper() + texte[1:] + "."
@@ -661,13 +665,13 @@ def h4_ecran_materiel(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
     if not (nombre(largeur) and nombre(hauteur)) or not largeur or not hauteur:
         problemes.append("écran de taille nulle ou illisible")
     elif (largeur, hauteur) == (800, 600):
-        problemes.append("écran de 800×600, la taille par défaut des navigateurs sans affichage")
+        pass                                   # taille par défaut des navigateurs sans affichage : H8
     elif appareil == "bureau" and (largeur < 1024 or hauteur < 600):
         problemes.append(f"écran de {largeur}×{hauteur}, trop petit pour un ordinateur")
     ext = e.get("exterieur") or [None, None]
     inte = e.get("interieur") or [None, None]
     if all(nombre(x) for x in ext) and (ext[0] == 0 or ext[1] == 0):
-        problemes.append("fenêtre de taille nulle (navigateur sans affichage)")
+        pass                                   # fenêtre de taille nulle : H8
     elif all(nombre(x) for x in ext + inte) and (inte[0] > ext[0] + 1 or inte[1] > ext[1] + 1):
         problemes.append("page plus grande que la fenêtre qui la contient")
     if nombre(largeur) and all(nombre(x) for x in ext) and largeur and ext[0] > largeur * 1.1 + 20:
@@ -693,9 +697,6 @@ def h4_ecran_materiel(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
     for nom, lisible in (("geolocation", "géolocalisation"), ("camera", "caméra"), ("microphone", "micro")):
         if perms.get(nom) == "granted":
             problemes.append(f"{lisible} déjà autorisée alors que ce site ne l'a jamais demandée")
-    if perms.get("notification") == "denied" and perms.get("notifications") == "prompt":
-        problemes.append("notifications incohérentes (Notification « denied » mais permissions « prompt », "
-                         "défaut connu des navigateurs sans affichage)")
     if problemes:
         return ECHEC, _phrase(problemes)
     barre = (" ; pas de barre des tâches" if nombre(hauteur) and dispo[1] == hauteur and appareil == "bureau" else "")
@@ -775,7 +776,7 @@ def h6_systeme(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
     if carte:
         details.append(carte[:70])
         if MOTIF_CARTE_LOGICIELLE.search(carte):
-            problemes.append(f"carte graphique logicielle ou virtuelle ({carte[:80]})")
+            pass                               # rendu logiciel ou machine virtuelle : H8
         elif systeme == "Windows" and not re.search(r"Direct3D|D3D", carte):
             problemes.append(f"carte graphique « {carte[:60]} » sans Direct3D, sur un Windows annoncé")
         elif systeme in ("macOS", "iOS", "iPadOS") and re.search(r"Direct3D|Mesa", carte):
@@ -808,6 +809,170 @@ def h6_systeme(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
     return REUSSI, f"Cohérent avec {systeme} : {' ; '.join(details) or 'polices et voix'}."
 
 
+# --------------------------------------------------------------------------------------------
+# Lot 6 : automatisation, navigateur sans affichage, détecteurs libres, ressources
+# --------------------------------------------------------------------------------------------
+def _automatisation(p: dict[str, Any]) -> Optional[dict[str, Any]]:
+    a = (p.get("signaux") or {}).get("automatisation")
+    return a if isinstance(a, dict) else None
+
+
+def _pieges(p: dict[str, Any]) -> list[dict[str, Any]]:
+    pieges = (p.get("signaux") or {}).get("pieges") or {}
+    return [t for t in pieges.get("traces") or [] if isinstance(t, dict)] if isinstance(pieges, dict) else []
+
+
+def h7_automatisation(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    a = _automatisation(p)
+    pieges = [t for t in _pieges(p) if t.get("outil")]
+    if not a and not pieges:
+        return _attente_js(p, quand, "les traces d'automatisation")
+    a = a or {}
+    problemes = []
+    w = a.get("webdriver") if isinstance(a.get("webdriver"), dict) else {}
+    if w.get("page") is True:
+        problemes.append("navigator.webdriver vaut true : navigateur piloté par WebDriver (Selenium, Puppeteer, Playwright…)")
+    else:
+        for nom in ("iframe", "worker"):
+            if w.get(nom) is True:
+                lieu = "un iframe" if nom == "iframe" else "un Worker"
+                problemes.append(f"navigator.webdriver vaut true dans {lieu}, alors que la page le cache")
+    if w and w.get("dans_prototype") is False and decoder(p.get("user_agent"))["moteur"] in ("Blink", "Gecko", "WebKit"):
+        problemes.append("propriété navigator.webdriver supprimée, maquillage connu des outils d'automatisation")
+    if w.get("propre") is True:
+        problemes.append("navigator.webdriver redéfini sur l'objet navigator lui-même")
+    par_outil: dict[str, list[str]] = {}
+    for trace in a.get("traces") or []:
+        if isinstance(trace, dict):
+            par_outil.setdefault(str(trace.get("outil")), []).append(f"{trace.get('nom')}")
+    for outil, noms in par_outil.items():
+        problemes.append(f"traces de {outil} dans la page ({', '.join(noms[:3])})")
+    c = a.get("cdp") if isinstance(a.get("cdp"), dict) else {}
+    if c.get("pile") is True or c.get("getter") is True:
+        problemes.append("le journal de la console est lu par un programme : protocole de pilotage actif "
+                         "(CDP de Chrome ou équivalent), ou outils de développement ouverts")
+    for outil in dict.fromkeys(t["outil"] for t in pieges):
+        appels = ", ".join(dict.fromkeys(str(t.get("appel")) for t in pieges if t["outil"] == outil))
+        problemes.append(f"script de {outil} exécuté dans la page ({appels[:80]})")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    if not a:
+        return _attente_js(p, quand, "les traces d'automatisation")
+    return REUSSI, ("Aucune trace d'automatisation : navigator.webdriver faux (page, iframe, Worker), ni Selenium, "
+                    "ni Puppeteer, ni Playwright, et personne ne lit le journal de la console.")
+
+
+def h8_sans_affichage(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    ident, e, a = _identite(p), _empreinte(p), _automatisation(p)
+    if not ident:
+        return _attente_js(p, quand, "les indices d'affichage")
+    d = decoder(p.get("user_agent"))
+    bureau = d["appareil"] == "bureau"
+    nombre = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
+    ecran, nav, perms = ident.get("ecran") or {}, ident.get("navigateur") or {}, ident.get("permissions") or {}
+    problemes = []
+    ext, inte = ecran.get("exterieur") or [None, None], ecran.get("interieur") or [None, None]
+    if all(nombre(x) for x in ext) and (ext[0] == 0 or ext[1] == 0):
+        problemes.append("fenêtre de taille nulle")
+    elif bureau and all(nombre(x) for x in ext + inte) and list(ext) == list(inte):
+        problemes.append(f"fenêtre sans barre d'onglets ni d'adresse (fenêtre extérieure = page, {ext[0]}×{ext[1]})")
+    if (ecran.get("largeur"), ecran.get("hauteur")) == (800, 600):
+        problemes.append("écran de 800×600, la taille par défaut des navigateurs sans affichage")
+    if perms.get("notification") == "denied" and perms.get("notifications") == "prompt":
+        problemes.append("notifications incohérentes (Notification « denied » mais permissions « prompt »)")
+    carte = str(((e or {}).get("webgl") or {}).get("carte") or "")
+    if MOTIF_CARTE_LOGICIELLE.search(carte):
+        problemes.append(f"carte graphique logicielle ou virtuelle ({carte[:80]})")
+    marques = " ".join(str(m) for m in ((ident.get("client_hints") or {}).get("marques") or []))
+    if re.search(r"Headless", marques + " " + (_en_tete(p, "sec-ch-ua") or ""), re.I):
+        problemes.append("les Client Hints annoncent HeadlessChrome")
+    if bureau and d["moteur"] in ("Blink", "Gecko") and nav.get("plugins") == 0:
+        problemes.append("aucun plugin, pas même le lecteur PDF intégré")
+    if bureau and d["moteur"] == "Blink" and a and a.get("chrome_objet") == "undefined":
+        problemes.append("objet window.chrome absent, alors que Chrome l'a toujours")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    if not e or not a:
+        return _attente_js(p, quand, "la carte graphique et l'objet window.chrome")
+    fenetre = f"fenêtre {ext[0]}×{ext[1]} pour une page de {inte[0]}×{inte[1]}" if all(nombre(x) for x in ext + inte) else "fenêtre lue"
+    return REUSSI, (f"Aucun indice de navigateur sans affichage : {fenetre}, carte graphique matérielle, "
+                    f"{nav.get('plugins')} plugin(s), notifications cohérentes.")
+
+
+def h9_detecteurs_libres(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    a = _automatisation(p)
+    if not a:
+        return _attente_js(p, quand, "l'avis de BotD et de fpscanner")
+    botd = a.get("botd") if isinstance(a.get("botd"), dict) else {}
+    fps = a.get("fpscanner") if isinstance(a.get("fpscanner"), dict) else {}
+    problemes, lus, erreurs = [], [], []
+    if "robot" in botd and not botd.get("erreur"):
+        lus.append(f"BotD ({botd.get('detecteurs', '?')} détecteurs)")
+        if botd["robot"]:
+            problemes.append(f"BotD : robot « {botd.get('type') or 'inconnu'} » "
+                             f"({', '.join(str(x) for x in botd.get('detections') or [])[:120]})")
+    else:
+        erreurs.append(f"BotD : {botd.get('erreur') or 'absent'}")
+    if "robot" in fps and not fps.get("erreur"):
+        lus.append(f"fpscanner ({fps.get('regles', '?')} règles)")
+        if fps["robot"]:
+            noms = [f"{x.get('nom')} ({x.get('gravite')})" for x in fps.get("detections") or [] if isinstance(x, dict)]
+            problemes.append(f"fpscanner : {', '.join(noms)[:160] or 'robot'}")
+    else:
+        erreurs.append(f"fpscanner : {fps.get('erreur') or 'absent'}")
+    if problemes:
+        return ECHEC, " ; ".join(problemes) + "."              # « fpscanner » garde sa minuscule
+    if not lus:
+        return NON_MESURE, "BotD et fpscanner n'ont pas pu tourner (" + " ; ".join(erreurs) + ")."
+    return REUSSI, (" et ".join(lus) + " : pas un robot" + (f" ; {' ; '.join(erreurs)}" if erreurs else "") + ".")
+
+
+TEMOINS = (("style.css", "feuille de style", "style"), ("image.png", "image", "image"),
+           ("police.woff", "police", "font"), ("favicon.svg", "favicon", "image"))
+
+
+def h10_ressources(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    serveur = p.get("serveur") or {}
+    if not serveur.get("temoins"):
+        return NON_MESURE, "Passage d'avant le lot 6 : la page ne proposait pas encore de ressources témoins."
+    vues = serveur.get("ressources") or {}
+    js = bool((p.get("signaux") or {}).get("socle"))
+    en_cours = _age(p, quand) < config.DELAI_JS and not serveur.get("fin_le")
+    if not vues:
+        if en_cours:
+            return EN_ATTENTE, "En attente des ressources de la page."
+        if js:
+            return ECHEC, ("JavaScript exécuté, mais aucune ressource de la page chargée (feuille de style, image, "
+                           "police, favicon) : chargements bloqués.")
+        return ECHEC, "Aucune ressource de la page chargée : client sans moteur de rendu (curl, requests…)."
+    problemes = []
+    manquantes = [libelle for nom, libelle, _ in TEMOINS[:3] if nom not in vues]
+    if manquantes:
+        if en_cours:
+            return EN_ATTENTE, f"En attente : {', '.join(manquantes)}."
+        problemes.append(f"{', '.join(manquantes)} non chargée{'s' if len(manquantes) > 1 else ''} (chargement bloqué)")
+    entetes_page = _en_tete(p, "sec-fetch-dest") is not None
+    for nom, libelle, dest in TEMOINS:
+        r = vues.get(nom)
+        if not isinstance(r, dict):
+            continue
+        if r.get("dest") and r["dest"] != dest:
+            problemes.append(f"{libelle} demandée comme « {r['dest']} » au lieu de « {dest} » (par un script ?)")
+        elif entetes_page and not r.get("dest"):
+            problemes.append(f"{libelle} demandée sans les en-têtes Sec-Fetch que la page portait")
+        if r.get("ua_identique") is False:
+            problemes.append(f"{libelle} demandée avec un autre User-Agent que la page")
+        if r.get("autre_ip"):
+            problemes.append(f"{libelle} chargée depuis une autre adresse ({r.get('ip')})")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    chargees = [libelle for nom, libelle, _ in TEMOINS if nom in vues]
+    delai = max(int(vues[nom].get("ms") or 0) for nom, _, _ in TEMOINS[:3] if nom in vues)
+    favicon = "" if "favicon.svg" in vues else " ; favicon pas (encore) demandée"
+    return REUSSI, (f"{', '.join(chargees).capitalize()} chargées par le moteur du navigateur, moins de {delai} ms "
+                    f"après la page, avec les en-têtes d'un navigateur{favicon}.")
+
+
 # Ordre d'affichage dans la boîte de synthèse.
 CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("A1", "anonymat", "IP d'un opérateur mobile", a1_ip_mobile),
@@ -826,6 +991,10 @@ CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("H4", "humanisation", "Écran, matériel et permissions plausibles", h4_ecran_materiel),
     ("H5", "humanisation", "Canvas, WebGL et audio lus sans bruit", h5_empreinte_lisible),
     ("H6", "humanisation", "Polices, carte graphique et voix cohérentes", h6_systeme),
+    ("H7", "humanisation", "Aucune trace d'automatisation", h7_automatisation),
+    ("H8", "humanisation", "Aucun indice de navigateur sans affichage", h8_sans_affichage),
+    ("H9", "humanisation", "BotD et fpscanner : pas un robot", h9_detecteurs_libres),
+    ("H10", "humanisation", "Ressources chargées comme un navigateur", h10_ressources),
 )
 
 

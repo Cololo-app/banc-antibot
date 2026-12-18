@@ -39,8 +39,12 @@ export function afficherFinal(v, erreur) {
     ligne.id = "verdict-final";
     document.getElementById("synthese").append(ligne);
   }
-  const ms = performance.now() - T0;
-  const duree = ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1).replace(".", ",")} s`;
+  // Durée des contrôles : celle du premier verdict final (les pièges peuvent le mettre à jour ensuite).
+  if (!ligne.dataset.duree) {
+    const ms = performance.now() - T0;
+    ligne.dataset.duree = ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1).replace(".", ",")} s`;
+  }
+  const duree = ligne.dataset.duree;
   if (erreur) {
     ligne.dataset.statut = "erreur";
     ligne.textContent = `Mesures interrompues : ${erreur}.`;
@@ -232,4 +236,63 @@ export function afficherDNS(d, resolveurs) {
   remplir("dns-resolveurs", liste.length ? liste.slice(0, 8).map((x) =>
     `${x.ip} (${x.operateur || "opérateur inconnu"}${x.pays_code ? `, ${x.pays_code}` : ""})${x.surveillee ? " — CHEZ NOUS" : ""}`).join(" ; ")
     : "aucun vu");
+}
+
+export function afficherAutomatisation(a) {
+  const w = a.webdriver || {};
+  const lu = (x) => (x === null || x === undefined ? "non exposé" : texte(x));
+  remplir("auto-webdriver", `page ${lu(w.page)} · iframe ${lu(w.iframe)} · Worker ${lu(w.worker)} · ` +
+    (w.dans_prototype ? "propriété d'origine du navigateur" : "PROPRIÉTÉ SUPPRIMÉE du navigateur") +
+    (w.propre ? " · REDÉFINIE sur l'objet navigator" : ""));
+  const traces = Array.isArray(a.traces) ? a.traces : [];
+  remplir("auto-traces", traces.length ? traces.map((t) => `${t.outil} : ${t.nom} (${t.ou})`).join(" ; ")
+    : "aucune (Selenium, ChromeDriver, WebDriver, Playwright, Puppeteer, PhantomJS, Nightmare)");
+  const c = a.cdp || {};
+  remplir("auto-cdp", c.erreur ? c.erreur : (c.pile || c.getter)
+    ? `LU par un programme (${[c.pile && "pile mise en forme", c.getter && "objet inspecté"].filter(Boolean).join(", ")}) : ` +
+      "protocole de pilotage actif, ou outils de développement ouverts"
+    : "personne ne lit le journal de la console (ni protocole de pilotage, ni outils de développement)");
+  const p = a.peripheriques;
+  const peripheriques = p && typeof p === "object"
+    ? `${p.hautparleurs} haut-parleur(s), ${p.micros} micro(s), ${p.cameras} caméra(s)` : texte(p);
+  remplir("auto-affichage", `window.chrome : ${texte(a.chrome_objet)} · page au premier plan : ${texte(a.focus)} · ` +
+    `visibilité : ${texte(a.visibilite)} · périphériques : ${peripheriques}`);
+  const b = a.botd || {};
+  remplir("auto-botd", b.erreur ? `erreur : ${b.erreur}` : `${b.robot ? `ROBOT « ${b.type} »` : "pas un robot"} · ` +
+    `${texte(b.detecteurs)} détecteurs${(b.detections || []).length ? ` : ${b.detections.join(", ")}` : ""} · ${texte(b.duree_ms)} ms`);
+  const f = a.fpscanner || {};
+  remplir("auto-fpscanner", f.erreur ? `erreur : ${f.erreur}` : `${f.robot ? "ROBOT" : "pas un robot"} · ${texte(f.regles)} règles` +
+    `${(f.detections || []).length ? ` : ${f.detections.map((d) => `${d.nom} (${d.gravite})`).join(", ")}` : ""} · ` +
+    `${texte(f.duree_ms)} ms · fsid ${String(f.fsid || "?").slice(0, 48)}…`);
+}
+
+export function afficherPieges(traces) {
+  const liste = Array.isArray(traces) ? traces : [];
+  const outils = liste.filter((t) => t.outil);
+  const anonymes = liste.filter((t) => !t.outil);
+  const morceaux = outils.map((t) => `${t.outil.toUpperCase()} : ${t.appel}${t.extrait ? ` (${t.extrait})` : ""}`);
+  if (anonymes.length) {
+    morceaux.push(`pour information, appel par un script sans adresse (console, extension ou outil) : ${anonymes.map((t) => t.appel).join(", ")}`);
+  }
+  remplir("auto-pieges", morceaux.join(" ; ") || "aucun pour l'instant");
+}
+
+const RESSOURCES = [
+  ["res-style", "style.css", "style"], ["res-image", "image.png", "image"],
+  ["res-police", "police.woff", "font"], ["res-favicon", "favicon.svg", "image"],
+];
+
+export function afficherRessources(r) {
+  const vues = r && typeof r === "object" ? r : {};
+  for (const [id, nom, attendue] of RESSOURCES) {
+    const x = vues[nom];
+    if (!x) {
+      remplir(id, nom === "favicon.svg" ? "pas encore demandée" : "NON CHARGÉE");
+      continue;
+    }
+    const dest = x.dest ? `Sec-Fetch-Dest ${x.dest}${x.dest === attendue ? "" : ` (ATTENDU : ${attendue})`}` : "sans en-têtes Sec-Fetch";
+    remplir(id, `chargée ${x.ms} ms après la page · ${dest}` +
+      (x.ua_identique === false ? " · AUTRE User-Agent" : "") + (x.autre_ip ? ` · AUTRE IP : ${x.ip}` : "") +
+      (x.nombre > 1 ? ` · ${x.nombre} fois` : ""));
+  }
 }
