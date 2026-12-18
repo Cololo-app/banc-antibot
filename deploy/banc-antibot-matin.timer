@@ -1,0 +1,11 @@
+[Unit]
+Description=Banc anti-bot : passage du matin du MCP, chaque jour à 6 h (heure de Paris)
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 Europe/Paris
+RandomizedDelaySec=120
+Persistent=true
+Unit=banc-antibot-matin.service
+
+[Install]
+WantedBy=timers.target
