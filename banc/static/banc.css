@@ -113,3 +113,17 @@ pre.json { background: var(--gris-fond); border-radius: 8px; padding: 12px; over
 .badge.robot { background: var(--rouge); }
 
 footer { padding-top: 8px; padding-bottom: 28px; font-size: 13px; color: var(--discret); }
+
+/* Comportement : zone d'essai et trajectoire de la souris (lot 7). La page ne se recale jamais
+   d'elle-même (overflow-anchor) : un défilement vient toujours du visiteur ou d'un script. */
+html, body { overflow-anchor: none; }
+.essai { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 12px 0 16px; }
+.bouton { font: inherit; padding: 8px 18px; border: 1px solid var(--bord); border-radius: 6px; background: var(--carte);
+  color: var(--texte); cursor: pointer; }
+.bouton:hover { background: var(--gris-fond); }
+.champ { font: inherit; padding: 8px 12px; border: 1px solid var(--bord); border-radius: 6px; min-width: 280px; flex: 1; }
+.trajectoire { display: block; width: 100%; max-width: 560px; height: auto; margin: 0 0 12px; background: var(--carte);
+  border: 1px solid var(--bord); border-radius: 6px; }
+.trajectoire .trajet { fill: none; stroke: #0969da; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.trajectoire .saut { stroke: var(--rouge); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.trajectoire .clic { fill: none; stroke: var(--vert); stroke-width: 2; vector-effect: non-scaling-stroke; }

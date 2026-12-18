@@ -29,7 +29,7 @@ un tiret gris quand la mesure n'a pas pu se faire (ni pour ni contre). Résultat
 anonymat et humanisation. Quand tout est mesuré, la page ajoute la ligne `#verdict-final`
 (attributs `data-statut` = `humain` ou `robot`, et `data-echecs`).
 
-Critères en place (lots 1 à 6) :
+Critères en place (lots 1 à 7) :
 
 | Code | Critère | Comment |
 |---|---|---|
@@ -53,6 +53,11 @@ Critères en place (lots 1 à 6) :
 | H8 | Aucun indice de navigateur sans affichage | fenêtre extérieure plus grande que la page (onglets, barre d'adresse) sur ordinateur ; pas de fenêtre nulle ni d'écran 800×600 ; notifications cohérentes ; carte graphique matérielle (ni SwiftShader, llvmpipe, VMware…) ; Client Hints sans « HeadlessChrome » ; plugins PDF présents (Chrome, Firefox) ; `window.chrome` présent sur Chrome |
 | H9 | BotD et fpscanner : pas un robot | deux détecteurs libres (licence MIT) hébergés ici, sans aucun envoi ailleurs : BotD 2.0.0 (18 détecteurs) et fpscanner 1.0.8 (21 règles) |
 | H10 | Ressources chargées comme un navigateur | feuille de style, image du titre et sa police, propres au passage (`/r/<passage>/…`, jamais en cache), chargées par le moteur du navigateur : bons `Sec-Fetch-Dest`, même User-Agent, même IP ; la favicon est notée, sans échec si elle arrive tard |
+| C1 | Page visible et au premier plan | la page a été visible et a eu le focus ; aucun événement de souris ou de clavier pendant qu'elle était cachée ; aucune touche sans focus |
+| C2 | Souris : trajets humains | aucun saut du curseur (150 px après une pause, 200 px d'un coup, avec les positions intermédiaires du navigateur) ; trajets d'au moins 8 positions et 150 px ni en ligne droite parfaite (écart < 0,75 px), ni en rafale (< 2 ms entre deux positions), ni à vitesse constante ; aucun mouvement = non mesuré |
+| C3 | Défilement à la molette ou au clavier | chaque défilement suit de moins d'1 s une molette, une touche, un toucher ou la souris (barre, sélection, clic du milieu) ; sinon c'est un script (`window.scrollTo`) ; aucun défilement = non mesuré |
+| C4 | Événements authentiques | aucun événement fabriqué (`isTrusted` faux) ; aucun clic loin du curseur, ni sans position de souris connue, ni au centre exact de l'élément juste après un saut (`page.click()`) |
+| C5 | Frappe au rythme humain | champ d'essai facultatif : pas de texte inséré d'un bloc sans touche (`page.fill`), appui médian ≥ 12 ms, intervalle médian ≥ 25 ms et irrégulier ; rien de tapé = non mesuré |
 
 Les règles sont dans `banc/regles.py`, côté serveur : la page envoie des mesures brutes. Les
 verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
@@ -81,6 +86,14 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
   lectures de `document` (`querySelector`…, `innerText` de `<body>`…) d'un relevé de la pile
   d'appels, toute la visite : une trace nouvelle part au serveur (groupe `pieges`), même après
   le verdict final, qui est alors mis à jour.
+- `banc/static/mesures/comportement.js` (C1 à C5) : écouteurs posés au chargement, actifs toute la
+  visite ; la page ne garde que des positions, des instants et des causes (jamais le texte
+  tapé). Le résumé part juste avant le verdict final, puis à chaque nouveauté (0,3 s après un
+  défilement, un clic ou une touche, 1,5 s après la souris), pendant 15 minutes au plus :
+  un robot qui agit après le verdict (le MCP fait défiler puis lit la page) lit un verdict à
+  jour. La page ne se recale jamais d'elle-même (`overflow-anchor: none`, pas de restauration
+  du défilement) : un défilement vient du visiteur ou d'un script. Zone d'essai (bouton, champ)
+  et dessin de la trajectoire en haut de la page.
 - Ressources témoins (H10) : `/r/<passage>/style.css` (écrite à la volée), `image.png`,
   `police.woff` et `favicon.svg` (`banc/temoins/`, fabriquées par `deploy/fabriquer-temoins.py`,
   police dessinée pour le banc), servies sans cache ; le serveur note la première demande de
@@ -108,8 +121,10 @@ bash /home/ubuntu/banc-antibot/deploy/publier-cloudflare.sh # DNS + règle du tu
 ```
 
 La recette passe par le vrai service, l'URL publique et de vrais clients : un client sans
-JavaScript, le Chrome du hub sans fenêtre (Playwright) et le MCP Camoucat derrière un modem
-Free. Résultat dans `var/recette/derniere.json`. Tests hors ligne seuls :
+JavaScript, le Chrome du hub sans fenêtre (Playwright, qui agit ensuite comme un robot
+ordinaire), un humain simulé (Chrome avec fenêtre dans Xvfb, mené par de vrais événements du
+système avec xdotool, contre les fausses alertes de C1 à C5) et le MCP Camoucat derrière un
+modem Free. Résultat dans `var/recette/derniere.json`. Tests hors ligne seuls :
 `./.venv/bin/python -m unittest discover -s tests -t .`
 
 ```bash

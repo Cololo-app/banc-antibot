@@ -296,3 +296,91 @@ export function afficherRessources(r) {
       (x.nombre > 1 ? ` · ${x.nombre} fois` : ""));
   }
 }
+
+// ---------------------------------------------------------------------------------------
+// Comportement (C1 à C5) : chiffres et trajectoire de la souris, en direct
+// ---------------------------------------------------------------------------------------
+const virgule = (x, n = 0) => (x === null || x === undefined ? "?" : Number(x).toFixed(n).replace(".", ","));
+const CAUSES = { molette: "molette", clavier: "clavier", souris: "souris", toucher: "toucher", redimension: "fenêtre redimensionnée" };
+
+function medianeDe(valeurs) {
+  const v = (valeurs || []).filter((x) => typeof x === "number").sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+
+function dessinerTrajectoire(r) {
+  const svg = document.getElementById("trajectoire");
+  if (!svg) return;
+  const [l, h] = r.fenetre || [1280, 720];
+  const ns = "http://www.w3.org/2000/svg";
+  svg.setAttribute("viewBox", `0 0 ${l} ${h}`);
+  svg.replaceChildren();
+  const trace = (r.souris && r.souris.trace) || [];
+  let trait = [];
+  const tracer = () => {
+    if (trait.length > 1) {
+      const ligne = document.createElementNS(ns, "polyline");
+      ligne.setAttribute("points", trait.map(([x, y]) => `${x},${y}`).join(" "));
+      ligne.setAttribute("class", "trajet");
+      svg.append(ligne);
+    }
+    trait = [];
+  };
+  for (let i = 0; i < trace.length; i += 1) {
+    if (i && trace[i][2] - trace[i - 1][2] > 250) tracer();
+    trait.push(trace[i]);
+  }
+  tracer();
+  for (const s of (r.souris && r.souris.sauts) || []) {
+    const ligne = document.createElementNS(ns, "line");
+    [["x1", s.de[0]], ["y1", s.de[1]], ["x2", s.a[0]], ["y2", s.a[1]]].forEach(([a, v]) => ligne.setAttribute(a, v));
+    ligne.setAttribute("class", "saut");
+    svg.append(ligne);
+  }
+  for (const c of r.clics || []) {
+    if (c.clavier) continue;
+    const rond = document.createElementNS(ns, "circle");
+    [["cx", c.x], ["cy", c.y], ["r", 9]].forEach(([a, v]) => rond.setAttribute(a, v));
+    rond.setAttribute("class", "clic");
+    svg.append(rond);
+  }
+}
+
+export function afficherComportement(r) {
+  const vue = r.visibilite || {};
+  const f = r.focus || {};
+  remplir("comp-vue", `${vue.a_ete_visible ? "visible" : "JAMAIS VISIBLE"} (au chargement : ${vue.initiale}) · ` +
+    `${f.a_eu_focus ? "au premier plan" : "JAMAIS AU PREMIER PLAN"} (focus gagné ${f.gains} fois, perdu ${f.pertes} fois)` +
+    (vue.cachee_ms ? ` · cachée ${virgule(vue.cachee_ms / 1000, 1)} s` : "") +
+    (r.pendant_cachee ? ` · ${r.pendant_cachee} ÉVÉNEMENT(S) PENDANT QUE LA PAGE ÉTAIT CACHÉE` : ""));
+  const s = r.souris || {};
+  const traits = s.traits || [];
+  const juges = traits.filter((t) => t.n >= 8 && t.corde >= 150);
+  remplir("comp-souris", !s.points ? "aucun mouvement pour l'instant" : `${s.points} positions en ${traits.length} trajet(s) · ` +
+    (juges.length ? `rectitude médiane ${virgule(medianeDe(juges.map((t) => t.rectitude)), 3)} (1 = ligne droite) · ` +
+      `variation de vitesse ${virgule(medianeDe(juges.map((t) => t.cv_vitesse)), 2)} · ` +
+      `écart à la ligne droite ${virgule(medianeDe(juges.map((t) => t.ecart_max)), 1)} px · ` : "trajets trop courts pour juger leur forme · ") +
+    `${(s.sauts || []).length ? `${s.sauts.length} SAUT(S) DU CURSEUR` : "aucun saut"} · ` +
+    `jusqu'à ${s.coalesces_max} position(s) par image · movementX/Y nuls ${s.mouvement_nul}/${s.mouvement_total}`);
+  const d = r.defilement || {};
+  const causes = Object.entries(d.causes || {}).map(([c, n]) => `${CAUSES[c] || c} ${n}`).join(", ");
+  const m = d.molette || {};
+  remplir("comp-defilement", !d.evenements ? "aucun pour l'instant" : `${d.evenements} défilement(s) en ${d.gestes} geste(s) · ` +
+    `causes : ${causes || "aucune"}${d.script ? ` · ${d.script} PAR SCRIPT (aucune molette, touche ni souris)` : ""}` +
+    (m.n ? ` · molette : ${m.n} cran(s), deltas ${(m.exemples || []).slice(0, 5).join(" ; ")}` : "") +
+    (d.ajustements ? ` · ${d.ajustements} recalage(s) par le navigateur` : ""));
+  const clics = r.clics || [];
+  remplir("comp-clics", !clics.length ? "aucun pour l'instant" : clics.slice(-4).map((c) => (c.clavier ? `clavier sur ${c.cible}`
+    : `${c.cible || "?"} : appui ${virgule(c.duree_ms)} ms, ${c.mouvements_avant ?? "?"} position(s) dans les 1,5 s avant, ` +
+      `à ${virgule(c.ecart_curseur, 1)} px du curseur, ${c.centre_ecart ? `à (${virgule(c.centre_ecart[0], 1)} ; ${virgule(c.centre_ecart[1], 1)}) px du centre` : ""}`)).join(" · "));
+  const fr = r.frappe || {};
+  remplir("comp-frappe", !fr.touches && !fr.insertions_sans_touche && !fr.colles ? "aucune pour l'instant (champ d'essai facultatif)"
+    : `${fr.touches} touche(s) · appui médian ${virgule(medianeDe(fr.appuis_ms))} ms · intervalle médian ` +
+      `${virgule(medianeDe(fr.intervalles_ms))} ms` + (fr.insertions_sans_touche ? ` · ${fr.insertions_sans_touche} INSERTION(S) SANS TOUCHE` : "") +
+      (fr.colles ? ` · ${fr.colles} collage(s)` : ""));
+  const nf = Object.entries(r.non_fiables || {});
+  remplir("comp-fabriques", nf.length ? nf.map(([t, n]) => `${t} ×${n}`).join(", ") + " (isTrusted faux)" : "aucun (tous les événements viennent du navigateur)");
+  dessinerTrajectoire(r);
+}

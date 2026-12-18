@@ -8,8 +8,8 @@ from banc import regles
 from banc.base import maintenant
 from banc.ip import classer_as
 from tests.outils import (FICHE_FREE, FICHE_ORANGE, FICHE_OVH, IP_FREE, IP_HUB, IP_VPS, LEURRE, UA_CHROME, UA_FIREFOX, avis,
-                          automatisation_ok, empreinte_windows, FICHE_GOOGLE, SIGNAUX_DNS, candidat, geo_paris, identite_chrome,
-                          identite_firefox, observations, ressources_ok, signaux_webrtc)
+                          automatisation_ok, comportement_humain, empreinte_windows, FICHE_GOOGLE, SIGNAUX_DNS, candidat,
+                          geo_paris, identite_chrome, identite_firefox, observations, ressources_ok, signaux_webrtc, trait)
 
 SOCLE_OK = {"js": True, "cookie_actif": True, "cookie_js": True, "local_storage": True,
             "session_storage": True, "indexed_db": True}
@@ -23,7 +23,7 @@ def passage(ip=IP_FREE, en_tetes=None, signaux=None, cookie_retour=True, age_s=1
     if signaux is None:
         signaux = {"socle": SOCLE_OK, "identite": identite_firefox(), "empreinte": empreinte_windows(),
                    "automatisation": automatisation_ok(), "webrtc": signaux_webrtc(), "dns": SIGNAUX_DNS,
-                   "geo": geo_paris()}
+                   "comportement": comportement_humain(), "geo": geo_paris()}
     if ressources == "defaut":
         ressources = ressources_ok(ip) if signaux else {}
     serveur = {"cookie_retour": cookie_retour, "ip_info": fiche if fiche is not None else dict(FICHE_FREE, ip=ip),
@@ -249,7 +249,7 @@ class Synthese(unittest.TestCase):
         v = regles.evaluer(passage())
         self.assertEqual(v["statut"], "humain", v["echecs"])
         self.assertEqual(v["libelle"], "Passe pour un humain")
-        self.assertEqual(v["resume_niveaux"], "Anonymat 10/10 · Humanisation 10/10")
+        self.assertEqual(v["resume_niveaux"], "Anonymat 10/10 · Humanisation 15/15")
 
     def test_en_cours(self):
         self.assertEqual(regles.evaluer(passage(age_s=1, signaux={}, fin=False))["statut"], "en_cours")
@@ -259,7 +259,7 @@ class Synthese(unittest.TestCase):
                                    age_s=40, signaux={}, fin=False, ua="python-httpx/0.29.0"))
         self.assertEqual(v["statut"], "robot")
         self.assertEqual(v["echecs"], ["A1", "A6", "H1", "H2", "H10"])
-        self.assertIn("13 non mesurés", v["resume_niveaux"])     # A3, A4, A7 à A10, H3 à H9
+        self.assertIn("18 non mesurés", v["resume_niveaux"])     # A3, A4, A7 à A10, H3 à H9, C1 à C5
 
     def test_regle_en_erreur_ne_casse_pas_la_synthese(self):
         p = passage()
@@ -728,3 +728,172 @@ class H10Ressources(unittest.TestCase):
         p = passage()
         del p["serveur"]["temoins"]
         self.assertEqual(critere(p, "H10")["statut"], regles.NON_MESURE)
+
+
+# --------------------------------------------------------------------------------------------
+# Lot 7 : comportement
+# --------------------------------------------------------------------------------------------
+def avec_comportement(**changes):
+    p = passage()
+    p["signaux"]["comportement"] = comportement_humain(**changes)
+    return p
+
+
+def detail(p, code):
+    return critere(p, code)["detail"].lower()
+
+
+class C1PremierPlan(unittest.TestCase):
+    def test_visible_et_au_premier_plan(self):
+        self.assertEqual(critere(passage(), "C1")["statut"], regles.REUSSI)
+
+    def test_page_cachee(self):
+        p = avec_comportement(visibilite={"initiale": "hidden", "actuelle": "hidden", "a_ete_visible": False})
+        self.assertEqual(critere(p, "C1")["statut"], regles.ECHEC)
+        self.assertIn("page restée cachée", detail(p, "C1"))
+
+    def test_jamais_de_focus_et_evenements_caches(self):
+        p = avec_comportement(focus={"initial": False, "actuel": False, "a_eu_focus": False}, pendant_cachee=12,
+                              touches_sans_focus=3)
+        d = detail(p, "C1")
+        for morceau in ("jamais au premier plan", "12 événements", "touches reçues alors que la fenêtre n'avait pas le focus"):
+            self.assertIn(morceau, d)
+
+    def test_passage_d_avant_le_lot_7(self):
+        p = passage()
+        del p["signaux"]["comportement"]
+        self.assertEqual(critere(p, "C1")["statut"], regles.NON_MESURE)
+
+
+class C2Souris(unittest.TestCase):
+    def test_trajets_humains(self):
+        v = critere(passage(), "C2")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("386 positions en 3 trajet(s)", v["detail"])
+
+    def test_aucun_mouvement(self):
+        p = avec_comportement(souris={"points": 0, "traits": [], "sauts": []})
+        self.assertEqual(critere(p, "C2")["statut"], regles.NON_MESURE)
+
+    def test_teleportation(self):
+        p = avec_comportement(souris={"sauts": [{"de": [100, 100], "a": [900, 500], "distance": 894, "apres_ms": 410,
+                                                 "ms": 6000, "genre": "après une pause"}]})
+        self.assertEqual(critere(p, "C2")["statut"], regles.ECHEC)
+        self.assertIn("téléporté 1 fois (jusqu'à 894 px", detail(p, "C2"))
+
+    def test_ligne_droite_parfaite_en_rafale(self):
+        p = avec_comportement(souris={"traits": [trait(n=25, corde=720, rectitude=1.0, ecart_max=0.3, cv_vitesse=0.9,
+                                                       dt_median=0.6)]})
+        d = detail(p, "C2")
+        self.assertIn("ligne droite parfaite", d)
+        self.assertIn("rafale (0,6 ms", d)
+
+    def test_vitesse_constante(self):
+        p = avec_comportement(souris={"traits": [trait(cv_vitesse=0.04)]})
+        self.assertIn("vitesse constante", detail(p, "C2"))
+
+    def test_quelques_positions_seulement(self):
+        p = avec_comportement(souris={"points": 6, "traits": [trait(n=6, corde=40)]})
+        self.assertEqual(critere(p, "C2")["statut"], regles.NON_MESURE)
+
+
+class C3Defilement(unittest.TestCase):
+    def test_a_la_molette(self):
+        v = critere(passage(), "C3")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("la molette (14)", v["detail"])
+
+    def test_par_script(self):
+        p = avec_comportement(defilement={"evenements": 7, "script": 7, "causes": {},
+                                          "gestes_script": [{"ms": 6100, "de": 0, "a": 584}, {"ms": 6500, "de": 584, "a": 1168}]})
+        self.assertEqual(critere(p, "C3")["statut"], regles.ECHEC)
+        self.assertIn("2 défilement(s) sans molette", detail(p, "C3"))
+        self.assertIn("de 0 à 584 px", detail(p, "C3"))
+
+    def test_aucun_defilement(self):
+        p = avec_comportement(defilement={"evenements": 0, "script": 0, "causes": {}})
+        self.assertEqual(critere(p, "C3")["statut"], regles.NON_MESURE)
+
+
+class C4Evenements(unittest.TestCase):
+    def test_authentiques(self):
+        v = critere(passage(), "C4")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+        self.assertIn("1 clic(s) précédé(s) d'un mouvement", v["detail"])
+
+    def test_evenements_fabriques(self):
+        p = avec_comportement(non_fiables={"click": 1, "mousemove": 30})
+        self.assertIn("31 événement(s) fabriqué(s) par un script (istrusted faux : click, mousemove)", detail(p, "C4"))
+
+    def test_clic_de_page_click(self):
+        clic = {"ms": 9000, "x": 472.0, "y": 229.0, "clavier": False, "cible": "button#essai-bouton", "taille": [120, 38],
+                "centre_ecart": [0.0, 0.5], "duree_ms": 0.4, "mouvements_avant": 1, "ecart_curseur": 0.0}
+        p = avec_comportement(clics=[clic])
+        self.assertEqual(critere(p, "C4")["statut"], regles.ECHEC)
+        self.assertIn("centre exact de l'élément", detail(p, "C4"))
+
+    def test_clic_loin_du_curseur_et_clic_sans_souris(self):
+        base = {"ms": 9000, "x": 300.0, "y": 200.0, "clavier": False, "cible": "button#essai-bouton", "taille": [120, 38],
+                "centre_ecart": [-20.0, 3.0], "duree_ms": 80, "mouvements_avant": 0}
+        d = detail(avec_comportement(clics=[dict(base, ecart_curseur=412.0), dict(base, ecart_curseur=None)]), "C4")
+        self.assertIn("clic à 412 px de la dernière position du curseur", d)
+        self.assertIn("1 clic(s) sans que la souris ait jamais bougé sur la page", d)
+
+    def test_humain_qui_attend_avant_de_cliquer(self):
+        clic = {"ms": 9000, "x": 300.0, "y": 200.0, "clavier": False, "cible": "button#essai-bouton", "taille": [120, 38],
+                "centre_ecart": [-20.0, 3.0], "duree_ms": 110, "mouvements_avant": 0, "ecart_curseur": 0.0}
+        self.assertEqual(critere(avec_comportement(clics=[clic]), "C4")["statut"], regles.REUSSI)
+
+    def test_clic_au_centre_juste_apres_un_saut_meme_apres_un_trajet(self):
+        clic = {"ms": 9000, "x": 183.0, "y": 359.0, "clavier": False, "cible": "button#essai-bouton", "taille": [108, 42],
+                "centre_ecart": [-0.1, 0.3], "duree_ms": 1, "mouvements_avant": 26, "ecart_curseur": 0.0, "apres_saut": True}
+        self.assertIn("juste après un saut du curseur", detail(avec_comportement(clics=[clic]), "C4"))
+
+    def test_clic_firefox_au_centre_arrondi(self):
+        clic = {"ms": 9000, "x": 183.0, "y": 359.0, "clavier": False, "cible": "button#essai-bouton", "taille": [108, 42],
+                "centre_ecart": [-0.12, -0.8], "duree_ms": 25, "mouvements_avant": 1, "ecart_curseur": 0.0}
+        self.assertIn("juste après un saut du curseur", detail(avec_comportement(clics=[clic]), "C4"))
+
+    def test_clic_au_clavier_ne_compte_pas(self):
+        clic = {"ms": 9000, "x": 0, "y": 0, "clavier": True, "cible": "button#essai-bouton", "taille": [120, 38],
+                "centre_ecart": [0.0, 0.0]}
+        self.assertEqual(critere(avec_comportement(clics=[clic]), "C4")["statut"], regles.REUSSI)
+
+    def test_aucune_interaction(self):
+        p = avec_comportement(souris={"points": 0, "traits": []}, clics=[], defilement={"molette": {"n": 0}},
+                              frappe={"touches": 0})
+        self.assertEqual(critere(p, "C4")["statut"], regles.NON_MESURE)
+
+
+class C5Frappe(unittest.TestCase):
+    def test_rythme_humain(self):
+        v = critere(passage(), "C5")
+        self.assertEqual(v["statut"], regles.REUSSI, v["detail"])
+
+    def test_champ_inutilise(self):
+        p = avec_comportement(frappe={"touches": 0, "appuis_ms": [], "intervalles_ms": [], "insertions_avec_touche": 0})
+        self.assertEqual(critere(p, "C5")["statut"], regles.NON_MESURE)
+
+    def test_page_fill_d_un_bloc(self):
+        p = avec_comportement(frappe={"touches": 0, "appuis_ms": [], "intervalles_ms": [], "insertions_sans_touche": 1,
+                                      "insertions_avec_touche": 0, "bloc_max_sans_touche": 15})
+        self.assertEqual(critere(p, "C5")["statut"], regles.ECHEC)
+        self.assertIn("15 caractères d'un bloc", detail(p, "C5"))
+
+    def test_insert_text_lettre_a_lettre(self):
+        p = avec_comportement(frappe={"touches": 0, "appuis_ms": [], "intervalles_ms": [], "insertions_sans_touche": 15,
+                                      "insertions_avec_touche": 0, "bloc_max_sans_touche": 1})
+        self.assertEqual(critere(p, "C5")["statut"], regles.ECHEC)
+        self.assertIn("texte inséré sans frappe", detail(p, "C5"))
+
+    def test_keyboard_type_sans_delai(self):
+        p = avec_comportement(frappe={"touches": 10, "appuis_ms": [0.4, 0.3, 0.5, 0.2, 0.3, 0.4],
+                                      "intervalles_ms": [1.2, 0.9, 1.4, 1.1, 1.0, 1.3, 0.8, 1.2, 1.1]})
+        d = detail(p, "C5")
+        self.assertIn("relâchées aussitôt enfoncées", d)
+        self.assertIn("frappe trop rapide", d)
+
+    def test_metronome(self):
+        p = avec_comportement(frappe={"touches": 10, "appuis_ms": [60, 61, 60, 62, 60, 61],
+                                      "intervalles_ms": [100, 101, 100, 102, 100, 101, 100, 100, 101]})
+        self.assertIn("rythme de métronome", detail(p, "C5"))

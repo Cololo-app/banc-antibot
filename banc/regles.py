@@ -22,7 +22,7 @@ from .fuseaux import canonique, decalage_js_attendu, fuseaux_du_pays
 from .navigateur import (OSCPU_FIREFOX, PLATEFORMES, PLATEFORMES_CH, PRODUCT_SUB, VENDORS, decoder,
                          majeure)
 
-VERSION = 6
+VERSION = 7
 
 REUSSI, ECHEC, NON_MESURE, EN_ATTENTE = "reussi", "echec", "non_mesure", "en_attente"
 AXES = (("anonymat", "Anonymat"), ("humanisation", "Humanisation"))
@@ -973,6 +973,196 @@ def h10_ressources(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
                     f"après la page, avec les en-têtes d'un navigateur{favicon}.")
 
 
+# --------------------------------------------------------------------------------------------
+# Lot 7 : comportement. La visite continue après le verdict final : la page renvoie son résumé
+# à chaque nouveauté et les règles relisent tout. Rien d'observé = non mesuré, jamais un échec.
+# --------------------------------------------------------------------------------------------
+TRAJET_JUGE = (8, 150)          # au moins 8 positions et 150 px entre le début et la fin
+ECART_LIGNE_DROITE_PX = 0.75    # aucun humain ne suit une règle à moins d'un pixel sur 150 px
+RAFALE_MS = 2.0                 # positions plus serrées : injectées d'un bloc, sans vrai temps
+VITESSE_CONSTANTE_CV = 0.12
+CAUSES_DEFILEMENT = {"molette": "la molette", "clavier": "le clavier", "toucher": "le toucher",
+                     "souris": "la souris (barre de défilement, sélection, clic du milieu)",
+                     "redimension": "un redimensionnement de la fenêtre"}
+
+
+def _comportement(p: dict[str, Any]) -> Optional[dict[str, Any]]:
+    c = (p.get("signaux") or {}).get("comportement")
+    return c if isinstance(c, dict) else None
+
+
+def _nombre(x: Any, decimales: int = 0) -> str:
+    return f"{x:.{decimales}f}".replace(".", ",") if isinstance(x, (int, float)) else "?"
+
+
+def _mediane(valeurs: list[Any]) -> Optional[float]:
+    v = sorted(x for x in valeurs if isinstance(x, (int, float)) and not isinstance(x, bool))
+    if not v:
+        return None
+    m = len(v) // 2
+    return float(v[m]) if len(v) % 2 else (v[m - 1] + v[m]) / 2
+
+
+def _variation(valeurs: list[Any]) -> Optional[float]:
+    v = [x for x in valeurs if isinstance(x, (int, float)) and not isinstance(x, bool)]
+    if len(v) < 3 or sum(v) <= 0:
+        return None
+    moyenne = sum(v) / len(v)
+    return (sum((x - moyenne) ** 2 for x in v) / len(v)) ** 0.5 / moyenne
+
+
+def c1_premier_plan(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    c = _comportement(p)
+    if not c:
+        return _attente_js(p, quand, "la visibilité de la page")
+    vue = c.get("visibilite") if isinstance(c.get("visibilite"), dict) else {}
+    focus = c.get("focus") if isinstance(c.get("focus"), dict) else {}
+    problemes = []
+    if vue.get("a_ete_visible") is False:
+        problemes.append("page restée cachée (onglet en arrière-plan ou fenêtre réduite)")
+    elif focus.get("a_eu_focus") is False:
+        problemes.append("fenêtre jamais au premier plan (la page n'a jamais eu le focus)")
+    if (c.get("pendant_cachee") or 0) >= 3:
+        problemes.append(f"{c['pendant_cachee']} événements de souris ou de clavier reçus pendant que la page était cachée")
+    if (c.get("touches_sans_focus") or 0) > 0:
+        problemes.append("touches reçues alors que la fenêtre n'avait pas le focus")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    cachee = vue.get("cachee_ms") or 0
+    return REUSSI, ("Page visible et au premier plan" + (f" (cachée {_nombre(cachee / 1000, 1)} s pendant la visite)" if cachee else "")
+                    + ".")
+
+
+def c2_souris(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    c = _comportement(p)
+    if not c:
+        return _attente_js(p, quand, "les mouvements de souris")
+    s = c.get("souris") if isinstance(c.get("souris"), dict) else {}
+    points = s.get("points") or 0
+    if not points:
+        if decoder(p.get("user_agent"))["appareil"] in ("mobile", "tablette"):
+            return NON_MESURE, "Appareil tactile : pas de souris à juger."
+        return NON_MESURE, "Aucun mouvement de souris pendant la visite (pour l'instant)."
+    traits = [x for x in s.get("traits") or [] if isinstance(x, dict)]
+    juges = [x for x in traits if (x.get("n") or 0) >= TRAJET_JUGE[0] and (x.get("corde") or 0) >= TRAJET_JUGE[1]]
+    problemes = []
+    sauts = [x for x in s.get("sauts") or [] if isinstance(x, dict)]
+    if sauts:
+        plus_grand = max(x.get("distance") or 0 for x in sauts)
+        problemes.append(f"curseur téléporté {len(sauts)} fois (jusqu'à {plus_grand} px d'un coup, sans position "
+                         "entre les deux)")
+    droits = [x for x in juges if isinstance(x.get("ecart_max"), (int, float)) and x["ecart_max"] < ECART_LIGNE_DROITE_PX]
+    if droits:
+        problemes.append(f"{len(droits)} trajet(s) en ligne droite parfaite (moins de {_nombre(ECART_LIGNE_DROITE_PX, 2)} px "
+                         f"d'écart sur {max(x.get('corde') or 0 for x in droits)} px)")
+    rafales = [x for x in traits if (x.get("n") or 0) >= TRAJET_JUGE[0] and isinstance(x.get("dt_median"), (int, float))
+               and x["dt_median"] < RAFALE_MS]
+    if rafales:
+        problemes.append(f"positions envoyées en rafale ({_nombre(min(x['dt_median'] for x in rafales), 1)} ms entre deux "
+                         "positions, injectées d'un bloc)")
+    constants = [x for x in juges if isinstance(x.get("cv_vitesse"), (int, float)) and x["cv_vitesse"] < VITESSE_CONSTANTE_CV]
+    if constants:
+        problemes.append("vitesse constante, sans accélération ni freinage")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    if not juges:
+        if points < 20:
+            return NON_MESURE, f"Trop peu de mouvements de souris pour juger ({points} positions)."
+        return REUSSI, f"{points} positions, aucun saut du curseur ; trajets trop courts pour juger leur forme."
+    return REUSSI, (f"{points} positions en {len(traits)} trajet(s) : courbes (rectitude médiane "
+                    f"{_nombre(_mediane([x.get('rectitude') for x in juges]), 3)}, écart médian à la ligne droite "
+                    f"{_nombre(_mediane([x.get('ecart_max') for x in juges]), 1)} px), vitesse variable, aucun saut du curseur.")
+
+
+def c3_defilement(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    c = _comportement(p)
+    if not c:
+        return _attente_js(p, quand, "les défilements")
+    d = c.get("defilement") if isinstance(c.get("defilement"), dict) else {}
+    if not d.get("evenements"):
+        return NON_MESURE, "Aucun défilement pendant la visite (pour l'instant)."
+    if d.get("script"):
+        gestes = [x for x in d.get("gestes_script") or [] if isinstance(x, dict)]
+        exemple = f", par exemple de {gestes[0].get('de')} à {gestes[0].get('a')} px" if gestes else ""
+        return ECHEC, (f"{len(gestes) or d['script']} défilement(s) sans molette, clavier, toucher ni souris : la page a été "
+                       f"déplacée par un script (window.scrollTo…){exemple}.")
+    causes = d.get("causes") if isinstance(d.get("causes"), dict) else {}
+    liste = ", ".join(f"{CAUSES_DEFILEMENT.get(k, k)} ({n})" for k, n in sorted(causes.items(), key=lambda x: -x[1]))
+    return REUSSI, f"{d['evenements']} défilements, tous causés par {liste or 'une entrée du visiteur'}."
+
+
+def c4_evenements(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    c = _comportement(p)
+    if not c:
+        return _attente_js(p, quand, "les événements de la page")
+    nf = c.get("non_fiables") if isinstance(c.get("non_fiables"), dict) else {}
+    s = c.get("souris") if isinstance(c.get("souris"), dict) else {}
+    clics = [x for x in c.get("clics") or [] if isinstance(x, dict)]
+    a_la_souris = [x for x in clics if not x.get("clavier")]
+    problemes = []
+    fabriques = {k: v for k, v in nf.items() if isinstance(v, (int, float)) and v > 0}
+    if fabriques:
+        problemes.append(f"{int(sum(fabriques.values()))} événement(s) fabriqué(s) par un script (isTrusted faux : "
+                         f"{', '.join(sorted(fabriques))[:80]})")
+    sans_position = [x for x in a_la_souris if "ecart_curseur" in x and x["ecart_curseur"] is None]
+    if sans_position:
+        problemes.append(f"{len(sans_position)} clic(s) sans que la souris ait jamais bougé sur la page")
+    deplaces = [x for x in a_la_souris if isinstance(x.get("ecart_curseur"), (int, float)) and x["ecart_curseur"] > 3]
+    if deplaces:
+        problemes.append(f"clic à {_nombre(max(x['ecart_curseur'] for x in deplaces))} px de la dernière position du curseur")
+    # page.click() vise le centre de l'élément (Firefox arrondit au pixel inférieur : moins d'1 px),
+    # juste après un saut du curseur ; un humain y arrive par un trajet, et rarement au centre exact.
+    centres = [x for x in a_la_souris if isinstance(x.get("centre_ecart"), list) and len(x["centre_ecart"]) == 2
+               and all(isinstance(v, (int, float)) and abs(v) < 1 for v in x["centre_ecart"])
+               and isinstance(x.get("taille"), list) and (x["taille"][0] or 0) >= 20 and (x["taille"][1] or 0) >= 12]
+    vises = [x for x in centres if x.get("apres_saut") is True
+             or (isinstance(x.get("mouvements_avant"), int) and x["mouvements_avant"] <= 2)]
+    if vises or len(centres) >= 2:
+        problemes.append(f"{len(vises or centres)} clic(s) au centre exact de l'élément"
+                         + (", juste après un saut du curseur (comme page.click())" if vises else ""))
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    d = c.get("defilement") if isinstance(c.get("defilement"), dict) else {}
+    frappe = c.get("frappe") if isinstance(c.get("frappe"), dict) else {}
+    if not ((s.get("points") or 0) or clics or ((d.get("molette") or {}).get("n") or 0) or (frappe.get("touches") or 0)):
+        return NON_MESURE, "Aucune interaction pendant la visite (pour l'instant)."
+    detail_clics = (f" ; {len(a_la_souris)} clic(s) précédé(s) d'un mouvement, hors du centre exact" if a_la_souris
+                    else " ; aucun clic")
+    return REUSSI, "Tous les événements viennent du navigateur (isTrusted)" + detail_clics + "."
+
+
+def c5_frappe(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
+    c = _comportement(p)
+    if not c:
+        return _attente_js(p, quand, "la frappe")
+    f = c.get("frappe") if isinstance(c.get("frappe"), dict) else {}
+    touches = f.get("touches") or 0
+    sans = f.get("insertions_sans_touche") or 0
+    if not touches and not sans:
+        return NON_MESURE, ("Texte collé dans le champ d'essai : rythme non jugé." if f.get("colles")
+                            else "Le champ d'essai n'a pas servi (facultatif).")
+    problemes = []
+    if sans and ((f.get("bloc_max_sans_touche") or 0) >= 2 or (sans >= 2 and sans > (f.get("insertions_avec_touche") or 0))):
+        problemes.append(f"texte inséré sans frappe ({sans} insertion(s) sans aucune touche, jusqu'à "
+                         f"{f.get('bloc_max_sans_touche') or 1} caractères d'un bloc : page.fill, insertText)")
+    appui = _mediane(f.get("appuis_ms") or [])
+    intervalles = [x for x in f.get("intervalles_ms") or [] if isinstance(x, (int, float))]
+    intervalle = _mediane(intervalles)
+    if len(f.get("appuis_ms") or []) >= 5 and appui is not None and appui < 12:
+        problemes.append(f"touches relâchées aussitôt enfoncées (appui médian {_nombre(appui, 1)} ms ; 50 à 150 ms chez un humain)")
+    if len(intervalles) >= 5 and intervalle is not None and intervalle < 25:
+        problemes.append(f"frappe trop rapide ({_nombre(intervalle, 1)} ms entre deux touches)")
+    elif len(intervalles) >= 8 and (_variation(intervalles) if _variation(intervalles) is not None else 1) < 0.12:
+        problemes.append(f"rythme de métronome (une touche toutes les {_nombre(intervalle)} ms, variation "
+                         f"{_nombre(_variation(intervalles), 2)})")
+    if problemes:
+        return ECHEC, _phrase(problemes)
+    if touches < 5:
+        return NON_MESURE, f"Trop peu de touches pour juger le rythme ({touches})."
+    return REUSSI, (f"{touches} touches : appui médian {_nombre(appui)} ms, intervalle médian {_nombre(intervalle)} ms, "
+                    f"rythme variable (variation {_nombre(_variation(intervalles), 2)}).")
+
+
 # Ordre d'affichage dans la boîte de synthèse.
 CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("A1", "anonymat", "IP d'un opérateur mobile", a1_ip_mobile),
@@ -995,6 +1185,11 @@ CRITERES: tuple[tuple[str, str, str, Regle], ...] = (
     ("H8", "humanisation", "Aucun indice de navigateur sans affichage", h8_sans_affichage),
     ("H9", "humanisation", "BotD et fpscanner : pas un robot", h9_detecteurs_libres),
     ("H10", "humanisation", "Ressources chargées comme un navigateur", h10_ressources),
+    ("C1", "humanisation", "Page visible et au premier plan", c1_premier_plan),
+    ("C2", "humanisation", "Souris : trajets humains", c2_souris),
+    ("C3", "humanisation", "Défilement à la molette ou au clavier", c3_defilement),
+    ("C4", "humanisation", "Événements authentiques", c4_evenements),
+    ("C5", "humanisation", "Frappe au rythme humain", c5_frappe),
 )
 
 

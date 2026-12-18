@@ -5,10 +5,11 @@
  * reçus. Quand le verdict est définitif, elle ajoute #verdict-final (pour wait_selector).
  */
 import {
-  afficherAutomatisation, afficherDNS, afficherEmpreinte, afficherFicheIP, afficherFinal, afficherIdentite,
-  afficherMesuresSocle, afficherPieges, afficherRessources, afficherVerdicts, afficherWebRTC,
+  afficherAutomatisation, afficherComportement, afficherDNS, afficherEmpreinte, afficherFicheIP, afficherFinal,
+  afficherIdentite, afficherMesuresSocle, afficherPieges, afficherRessources, afficherVerdicts, afficherWebRTC,
 } from "./affichage.js";
 import { mesurerAutomatisation } from "./mesures/automatisation.js";
+import { demarrerComportement, resumeComportement, versionComportement } from "./mesures/comportement.js";
 import { mesurerDNS } from "./mesures/dns.js";
 import { mesurerEmpreinte } from "./mesures/empreinte.js";
 import { mesurerGeo } from "./mesures/geo.js";
@@ -47,6 +48,54 @@ poserPieges((traces) => {
   });
 });
 
+// Comportement (C1 à C5) : écouteurs posés tout de suite. Après le verdict final, le résumé
+// repart à chaque nouveauté : 0,3 s après un défilement, un clic ou une touche, 1,5 s après un
+// mouvement de souris ; un seul envoi à la fois, pendant 15 minutes au plus. Un robot qui agit
+// après le verdict (le MCP fait défiler la page avant de la lire) lit ainsi un verdict à jour.
+const SUIVI_MAX_MS = 15 * 60 * 1000;
+const suivi = { minuterie: null, prevu: Infinity, enVol: false, important: false, versionEnvoyee: -1, affichage: null };
+
+function afficherComportementBientot() {
+  if (suivi.affichage) return;
+  suivi.affichage = setTimeout(() => {
+    suivi.affichage = null;
+    try { afficherComportement(resumeComportement()); } catch (e) { /* l'affichage ne doit rien bloquer */ }
+  }, 250);
+}
+
+function planifierComportement(important) {
+  afficherComportementBientot();
+  suivi.important = suivi.important || important;
+  if (!finAffichee || suivi.enVol || performance.now() - T0 > SUIVI_MAX_MS) return;
+  const delai = suivi.important ? 300 : 1500;
+  const quand = performance.now() + delai;
+  if (suivi.minuterie && suivi.prevu <= quand) return;
+  clearTimeout(suivi.minuterie);
+  suivi.prevu = quand;
+  suivi.minuterie = setTimeout(envoyerComportement, delai);
+}
+
+async function envoyerComportement() {
+  suivi.minuterie = null;
+  suivi.prevu = Infinity;
+  const resume = resumeComportement();
+  if (resume.version === suivi.versionEnvoyee) return;
+  suivi.enVol = true;
+  suivi.important = false;
+  try {
+    const v = await envoyer("comportement", resume);
+    suivi.versionEnvoyee = resume.version;
+    afficherVerdicts(v);
+    afficherFinal(v);
+  } catch (e) { /* le passage reste valable sans ce complément */ }
+  finally {
+    suivi.enVol = false;
+    if (versionComportement() !== suivi.versionEnvoyee) planifierComportement(suivi.important);
+  }
+}
+
+demarrerComportement(planifierComportement);
+
 // ---------------------------------------------------------------------------------------
 // Déroulé : un envoi par groupe de mesures, le dernier marqué « fin »
 // ---------------------------------------------------------------------------------------
@@ -79,6 +128,10 @@ async function principal() {
     v = await envoyer("dns", dns);
     try { afficherDNS(dns, (v.fiche_ip || {}).resolveurs); } catch (e) { /* idem */ }
     afficherVerdicts(v);
+    const comportement = resumeComportement();
+    v = await envoyer("comportement", comportement);
+    suivi.versionEnvoyee = comportement.version;
+    afficherVerdicts(v);
     const geo = mesurerGeo();
     v = await envoyer("geo", geo, true);
     afficherVerdicts(v);
@@ -86,6 +139,7 @@ async function principal() {
     try { afficherRessources((v.fiche_ip || {}).ressources); } catch (e) { /* idem */ }
     finAffichee = true;
     afficherFinal(v);
+    if (versionComportement() !== suivi.versionEnvoyee) planifierComportement(true);
   } catch (e) {
     afficherFinal(null, nomErreur(e));
   }
@@ -99,6 +153,10 @@ window.addEventListener("pagehide", () => {
   });
   try {
     navigator.sendBeacon(`/api/passages/${ID}/signaux`, new Blob([corps], { type: "text/plain" }));
+    if (finAffichee && versionComportement() !== suivi.versionEnvoyee) {
+      const resume = JSON.stringify({ groupe: "comportement", donnees: resumeComportement() });
+      navigator.sendBeacon(`/api/passages/${ID}/signaux`, new Blob([resume], { type: "text/plain" }));
+    }
   } catch (e) { /* rien à faire */ }
 });
 

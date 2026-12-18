@@ -18,6 +18,25 @@
 <main>
   {% include "_synthese.html" %}
 
+  <section class="bloc" id="comportement">
+    <h2>Comportement</h2>
+    <p class="note">Bougez la souris, faites défiler la page à la molette, cliquez sur le bouton, tapez une phrase dans le champ : les critères C1 à C5 se mettent à jour en direct. Le texte tapé ne quitte jamais votre navigateur, seuls les instants des touches sont envoyés.</p>
+    <div class="essai">
+      <button type="button" id="essai-bouton" class="bouton">Cliquer ici</button>
+      <input type="text" id="essai-texte" class="champ" placeholder="Tapez une phrase ici" autocomplete="off" spellcheck="false" aria-label="Champ d'essai">
+    </div>
+    <svg id="trajectoire" class="trajectoire" viewBox="0 0 1280 720" role="img" aria-label="Trajectoire de la souris : trajets en bleu, sauts du curseur en rouge, clics en cercle"></svg>
+    <table class="fiche">
+      <tr><th>Visibilité et premier plan</th><td id="comp-vue">pas encore de mesure</td></tr>
+      <tr><th>Souris</th><td id="comp-souris">aucun mouvement pour l'instant</td></tr>
+      <tr><th>Défilement</th><td id="comp-defilement">aucun pour l'instant</td></tr>
+      <tr><th>Clics</th><td id="comp-clics">aucun pour l'instant</td></tr>
+      <tr><th>Frappe dans le champ</th><td id="comp-frappe">aucune pour l'instant (champ d'essai facultatif)</td></tr>
+      <tr><th>Événements fabriqués</th><td id="comp-fabriques">aucun pour l'instant</td></tr>
+    </table>
+    <p class="note">Le dessin reprend la fenêtre du navigateur : trajets de la souris en bleu, sauts du curseur en rouge (une souris ne peut pas changer de place sans passer entre les deux), clics en cercle. Un défilement sans molette, touche, toucher ni souris vient d'un script.</p>
+  </section>
+
   <noscript><p class="alerte">JavaScript est désactivé : les contrôles du navigateur ne peuvent pas tourner, et le critère H1 sera en échec.</p></noscript>
 
   {% set types_ip = {"mobile": "mobile", "fixe": "box fixe", "mixte": "opérateur fixe et mobile (proxycheck.io tranche)", "hebergeur": "hébergeur", "inconnu": "inconnu"} %}

@@ -8,14 +8,19 @@ clients : un client sans JavaScript, le Chrome du hub sans fenêtre, et le MCP C
 un modem Free (connecteur « Navigateur + proxy », appelé sur 127.0.0.1:8110). Chaque lot ajoute
 ses contrôles. Résultat dans var/recette/derniere.json.
 
-Attendus (lots 1 à 6) :
+Attendus (lots 1 à 7) :
 - client sans JavaScript, depuis le hub : robot, en échec sur H1 (pas de JavaScript), H2 (User-Agent
   de robot), H10 (aucune ressource chargée), A1 (IP d'hébergeur OVH) et A6 (hub) ;
 - Chrome du hub sans fenêtre : H1, A5, A8, H3, H5 et H10 réussis (un vrai Chrome ne ment pas,
   n'ajoute pas de bruit, charge ses ressources, et notre STUN voit son UDP), A1, A6, A9 (DNS résolu
   par OVH), H2 (« HeadlessChrome »), H7 (webdriver, protocole CDP), H8 (pas de barre d'onglets,
   carte SwiftShader) et H9 (BotD et fpscanner) en échec ; puis il lit la page par un script
-  (page.evaluate) : les pièges doivent nommer Playwright dans H7 ;
+  (page.evaluate) : les pièges doivent nommer Playwright dans H7 ; puis il agit comme un robot
+  ordinaire (curseur téléporté, ligne droite, window.scrollTo, page.click, page.fill, frappe
+  instantanée) : C1 réussi, C2 à C5 en échec ;
+- humain simulé : un Chrome avec fenêtre dans un écran virtuel (Xvfb), mené par de vrais
+  événements du système (xdotool : trajets courbes, molette, clics de 70 à 130 ms, frappe
+  irrégulière) : C1 à C5 réussis (contrôle des fausses alertes du lot 7) ;
 - MCP Camoucat : IP Free Mobile, et le bot lit le verdict dans la page. Son verdict est une
   mesure, pas la santé du banc : « humain » = OK ; « robot » = À SURVEILLER, avec les critères en
   échec (à corriger côté MCP ou proxys, pas dans le banc).
@@ -36,6 +41,7 @@ from typing import Any, Callable, Optional
 import httpx
 
 RACINE = Path(__file__).resolve().parent.parent
+ECRAN_VIRTUEL = ":98"
 PUBLIC = "https://antibot.naturef.fr"
 LOCAL = "http://127.0.0.1:8023"
 MCP = "http://127.0.0.1:8110/mcp"
@@ -220,7 +226,16 @@ def chrome_du_hub(etiquette: str) -> None:
                 texte = await final.inner_text()
                 # Lecture de la page par un script, comme un robot ordinaire : les pièges doivent la voir.
                 await page.evaluate("document.body.innerText.length")
-                await asyncio.sleep(2)
+                # Gestes d'un robot ordinaire après le verdict : C2 à C5 doivent tomber.
+                await page.mouse.move(100, 100)
+                await asyncio.sleep(0.4)
+                await page.mouse.move(900, 500)                       # saut du curseur
+                await page.mouse.move(200, 600, steps=25)             # ligne droite
+                await page.evaluate("window.scrollTo(0, 800)")        # défilement par script
+                await page.click("#essai-bouton")                     # au centre, juste après un saut
+                await page.fill("#essai-texte", "bonjour le banc")    # texte inséré d'un bloc
+                await page.keyboard.type(" abcdefghij")               # frappe instantanée
+                await asyncio.sleep(2.5)
                 return texte
             finally:
                 await nav.close()
@@ -228,13 +243,117 @@ def chrome_du_hub(etiquette: str) -> None:
     texte = asyncio.run(lancer())
     p = attendre_passage(etiquette)
     h7 = detail(p["id"]).get("H7", {}).get("detail", "")
-    sains = {"H1", "A5", "A8", "H3", "H5", "H10"}
-    attendu = (not (sains & set(p["echecs"])) and {"A1", "A6", "A9", "H2", "H7", "H8", "H9"} <= set(p["echecs"])
-               and "script de Playwright" in h7)
+    sains = {"H1", "A5", "A8", "H3", "H5", "H10", "C1"}
+    attendus = {"A1", "A6", "A9", "H2", "H7", "H8", "H9", "C2", "C3", "C4", "C5"}
+    attendu = not (sains & set(p["echecs"])) and attendus <= set(p["echecs"]) and "script de Playwright" in h7
     noter("Chrome du hub sans fenêtre", OK if attendu else ECHEC,
           ("attendu (A1, A6, A9 : il sort et résout par le hub ; H2 : HeadlessChrome ; H7 : webdriver, CDP et "
-           "script Playwright ; H8 : sans affichage ; H9 : BotD et fpscanner) : " if attendu else "INATTENDU : ")
+           "script Playwright ; H8 : sans affichage ; H9 : BotD et fpscanner ; C2 à C5 : gestes de robot) : "
+           if attendu else "INATTENDU : ")
           + resume(p) + f" · page : « {texte[:90]} »" + ("" if attendu else f" · H7 : {h7[:200]}"))
+
+
+def _trajet(depart: tuple[float, float], arrivee: tuple[float, float]) -> list[str]:
+    """Trajet de souris « humain » en commandes xdotool : courbe de Bézier, vitesse à secousse
+    minimale, petit bruit, un point toutes les 8 ms environ, correction finale."""
+    import math
+    import random
+    (x0, y0), (x1, y1) = depart, arrivee
+    dist = math.hypot(x1 - x0, y1 - y0)
+    if dist < 2:
+        return []
+    duree = (250 + 0.55 * dist) * random.uniform(0.85, 1.2)
+    nx, ny = -(y1 - y0) / dist, (x1 - x0) / dist
+    courbe = random.choice((-1, 1)) * random.uniform(0.08, 0.22) * dist
+    cx, cy = (x0 + x1) / 2 + nx * courbe, (y0 + y1) / 2 + ny * courbe
+    lignes, t = [], 0.0
+    while t < duree:
+        s = 10 * (t / duree) ** 3 - 15 * (t / duree) ** 4 + 6 * (t / duree) ** 5
+        x = (1 - s) ** 2 * x0 + 2 * (1 - s) * s * cx + s ** 2 * x1 + random.gauss(0, 0.6)
+        y = (1 - s) ** 2 * y0 + 2 * (1 - s) * s * cy + s ** 2 * y1 + random.gauss(0, 0.6)
+        pas = random.uniform(6.5, 9.5)
+        lignes += [f"mousemove {round(x)} {round(y)}", f"sleep {pas / 1000:.4f}"]
+        t += pas
+    for _ in range(random.randint(2, 4)):
+        lignes += [f"mousemove {round(x1 + random.gauss(0, 1.2))} {round(y1 + random.gauss(0, 1.2))}",
+                   f"sleep {random.uniform(0.012, 0.03):.3f}"]
+    return lignes + [f"mousemove {round(x1)} {round(y1)}"]
+
+
+@controle("humain simulé (vrais événements du système)")
+def humain_simule(etiquette: str) -> None:
+    """Chrome avec fenêtre dans Xvfb, mené par xdotool : de vrais événements du système, comme une
+    souris et un clavier. Playwright ouvre la page et situe le bouton ; il ne fait aucun geste."""
+    import os
+    import random
+    import shutil
+    from playwright.async_api import async_playwright
+    if not (shutil.which("Xvfb") and shutil.which("xdotool")):
+        noter("humain simulé (vrais événements du système)", SURVEILLER, "Xvfb ou xdotool absent du hub")
+        return
+    env = dict(os.environ, DISPLAY=ECRAN_VIRTUEL)
+    ecran = subprocess.Popen(["Xvfb", ECRAN_VIRTUEL, "-screen", "0", "1600x1000x24", "-nolisten", "tcp"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def xdotool(lignes: list[str]) -> None:
+        subprocess.run(["xdotool", "-"], input="\n".join(lignes) + "\n", text=True, env=env, timeout=120, check=True)
+
+    async def lancer() -> str:
+        async with async_playwright() as pw:
+            nav = await pw.chromium.launch(executable_path=CHROME, headless=False, env=env,
+                                           args=["--window-position=0,0", "--window-size=1500,950"])
+            try:
+                page = await nav.new_page(no_viewport=True)
+                await page.goto(f"{PUBLIC}/?etiquette={etiquette}", timeout=30_000)
+                await page.wait_for_selector("#verdict-final", timeout=20_000)
+                # Écart entre l'écran (xdotool) et la page, relevé sur un vrai mouvement.
+                ecart = asyncio.create_task(page.evaluate(
+                    "new Promise(r => addEventListener('pointermove', e => r([e.screenX - e.clientX, e.screenY - e.clientY]), {once: true}))"))
+                await asyncio.sleep(0.3)
+                curseur = (640.0, 420.0)
+                await asyncio.to_thread(xdotool, ["mousemove 300 300", "sleep 0.05"] + _trajet((300, 300), curseur))
+                dx, dy = await asyncio.wait_for(ecart, 10)
+                hauteur = await page.evaluate("innerHeight")
+                for _ in range(12):                      # à la molette jusqu'au bouton
+                    b = await page.locator("#essai-bouton").bounding_box()
+                    if 80 < b["y"] < hauteur - 160:
+                        break
+                    await asyncio.to_thread(xdotool, ["click 5", "sleep 0.15", "click 5", "sleep 0.4"] if b["y"] > 80
+                                            else ["click 4", "sleep 0.15", "click 4", "sleep 0.4"])
+                await asyncio.sleep(0.6)
+                b = await page.locator("#essai-bouton").bounding_box()
+                c = await page.locator("#essai-texte").bounding_box()
+                cible_b = (b["x"] + b["width"] / 2 + random.uniform(-25, 25) + dx, b["y"] + b["height"] / 2 + random.uniform(-7, 7) + dy)
+                cible_c = (c["x"] + c["width"] * random.uniform(0.2, 0.6) + dx, c["y"] + c["height"] / 2 + random.uniform(-5, 5) + dy)
+                lignes = ["sleep 0.4"] + _trajet(curseur, cible_b) + ["sleep 0.18", "mousedown 1",
+                          f"sleep {random.uniform(0.07, 0.13):.3f}", "mouseup 1", "sleep 0.5"]
+                lignes += _trajet(cible_b, cible_c) + ["sleep 0.22", "mousedown 1", f"sleep {random.uniform(0.07, 0.13):.3f}",
+                                                       "mouseup 1", "sleep 0.35"]
+                for lettre in "bonjour le banc anti bot":
+                    nom = "space" if lettre == " " else lettre
+                    lignes += [f"keydown {nom}", f"sleep {random.uniform(0.06, 0.14):.3f}", f"keyup {nom}",
+                               f"sleep {random.uniform(0.05, 0.28):.3f}"]
+                lignes += ["sleep 0.4"] + _trajet(cible_c, (700 + dx, 500 + dy)) + ["sleep 0.3"]
+                for bouton in (5, 5, 5, 5, 4, 4):
+                    lignes += [f"click {bouton}", f"sleep {random.uniform(0.09, 0.22):.3f}"]
+                await asyncio.to_thread(xdotool, lignes)
+                await asyncio.sleep(2.5)
+                return await page.inner_text("#verdict-final")
+            finally:
+                await nav.close()
+
+    try:
+        texte = asyncio.run(lancer())
+    finally:
+        ecran.terminate()
+    p = attendre_passage(etiquette)
+    criteres = detail(p["id"])
+    statuts = {code: criteres[code]["statut"] for code in ("C1", "C2", "C3", "C4", "C5")}
+    attendu = all(s == "reussi" for s in statuts.values())
+    noter("humain simulé (vrais événements du système)", OK if attendu else ECHEC,
+          ("C1 à C5 réussis, aucune fausse alerte : " if attendu else "FAUSSE ALERTE : ")
+          + " ; ".join(f"{code} {criteres[code]['detail'][:90]}" for code in statuts if attendu is False or code in ("C2", "C5"))
+          + f" · page : « {texte[:70]} »")
 
 
 class ClientMCP:
@@ -325,6 +444,7 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         noter("client sans JavaScript (hub)", ECHEC, f"ouverture impossible : {e}")
     chrome_du_hub(f"recette-chrome-{marque}")
+    humain_simule(f"recette-humain-{marque}")
     if not args.sans_mcp:
         passage_mcp(f"recette-mcp-{marque}")
     if ouvert_a is not None:

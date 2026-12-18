@@ -1,6 +1,7 @@
 # Banc anti-bot : plan en lots (validé par Bastien le 17/12/2026)
 
-> **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lot 6 le 18/12 (H7 à H10).
+> **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lots 6 et 7 le 18/12 (H7 à
+> H10, C1 à C5).
 > Recette du 18/12 : 10 contrôles sur 10 au vert ; **le MCP Camoucat passe pour un humain,
 > 20 critères sur 20** (A10 compris : le 3proxy résout maintenant par les DNS de Free ; voir
 > « Constats »).

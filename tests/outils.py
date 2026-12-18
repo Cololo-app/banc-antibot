@@ -198,3 +198,35 @@ EN_TETES_RESSOURCES = {"style.css": {"Sec-Fetch-Dest": "style", "Sec-Fetch-Mode"
                        "image.png": {"Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors", "Accept": "image/avif,image/webp,*/*"},
                        "police.woff": {"Sec-Fetch-Dest": "font", "Sec-Fetch-Mode": "cors", "Accept": "application/font-woff2;q=1.0,*/*;q=0.8"},
                        "favicon.svg": {"Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors", "Accept": "image/avif,image/webp,*/*"}}
+
+
+# --- Comportement d'un humain à la souris et au clavier (lot 7) ---------------------------------
+def trait(n=24, corde=420, rectitude=0.93, ecart_max=14.5, cv_vitesse=0.58, dt_median=8.3, **autres):
+    return {"n": n, "debut_ms": 5200, "duree_ms": 380, "longueur": round(corde / rectitude), "corde": corde,
+            "rectitude": rectitude, "ecart_max": ecart_max, "cv_vitesse": cv_vitesse, "vitesse_px_ms": 1.2,
+            "dt_median": dt_median, "saut_max": 41, **autres}
+
+
+def comportement_humain(**changes):
+    c = {
+        "version": 412, "duree_ms": 21000, "fenetre": [1536, 730],
+        "visibilite": {"initiale": "visible", "actuelle": "visible", "a_ete_visible": True, "changements": 0, "cachee_ms": 0},
+        "focus": {"initial": True, "actuel": True, "a_eu_focus": True, "gains": 0, "pertes": 0},
+        "pendant_cachee": 0, "touches_sans_focus": 0,
+        "souris": {"points": 386, "traits": [trait(), trait(n=31, corde=610, rectitude=0.88, ecart_max=37.0, cv_vitesse=0.71),
+                                              trait(n=12, corde=180, rectitude=0.97, ecart_max=4.2, cv_vitesse=0.44)],
+                   "sauts": [], "sorties": 1, "coalesces_max": 3, "coalesces_multiples": 40, "mouvement_nul": 0,
+                   "mouvement_total": 150, "ecran_egal": 0, "ecran_ecarts": [[0, 86]], "trace": [[10, 20, 5200], [40, 30, 5216]]},
+        "defilement": {"evenements": 14, "gestes": 3, "script": 0, "gestes_script": [], "causes": {"molette": 14},
+                       "ajustements": 0, "y_max": 1900, "molette": {"n": 9, "modes": {"0": 9}, "exemples": [102, 102, 102]}},
+        "clics": [{"ms": 9100, "x": 412.0, "y": 233.0, "clavier": False, "cible": "button#essai-bouton", "taille": [120, 38],
+                   "centre_ecart": [-13.4, 4.2], "duree_ms": 96.0, "mouvements_avant": 14, "ecart_curseur": 0.0}],
+        "frappe": {"touches": 18, "appuis_ms": [82, 95, 77, 104, 120, 88, 91, 99, 85, 110],
+                   "intervalles_ms": [180, 145, 260, 132, 410, 155, 198, 240, 171, 133], "insertions_sans_touche": 0,
+                   "insertions_avec_touche": 18, "colles": 0},
+        "toucher": {"appuis": 0, "mouvements": 0},
+        "non_fiables": {},
+    }
+    for cle, valeur in changes.items():
+        c[cle] = {**c[cle], **valeur} if isinstance(valeur, dict) and isinstance(c.get(cle), dict) else valeur
+    return c
