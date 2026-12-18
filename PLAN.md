@@ -2,9 +2,9 @@
 
 > **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lots 6 et 7 le 18/12 (H7 à
 > H10, C1 à C5).
-> Recette du 18/12 : 10 contrôles sur 10 au vert ; **le MCP Camoucat passe pour un humain,
-> 20 critères sur 20** (A10 compris : le 3proxy résout maintenant par les DNS de Free ; voir
-> « Constats »).
+> Recette du 18/12 (lot 7) : 10 contrôles OK, 1 à surveiller (le MCP), 0 en échec. **Le MCP Camoucat
+> n'est plus repéré que par C3** : il fait défiler la page par `window.scrollTo`, sans molette
+> (24 critères mesurés, 23 réussis ; voir « Constats »).
 > Au lot 6, quatre indices de navigateur sans affichage sont passés dans H8, pour ne compter
 > qu'une fois : écran 800×600, fenêtre nulle et notifications incohérentes (avant dans H4),
 > carte graphique logicielle ou virtuelle (avant dans H6).
@@ -28,6 +28,10 @@
 | 18/12 | Chrome du hub (Playwright, sans fenêtre, puis avec fenêtre sous Xvfb) | Repéré par H7 (webdriver ; journal lu par le protocole CDP ; un `page.evaluate` vu par les pièges : « UtilityScript.evaluate »), H8 (fenêtre = page quand il n'a pas de fenêtre ; carte SwiftShader dans les deux cas) et H9 (BotD « headless_chrome » ; fpscanner hasWebdriver, hasCDP…). Il charge ses 4 ressources, favicon comprise : H10 réussi. |
 | 18/12 | Chrome lancé à la main sur le hub (Xvfb, sans pilotage) | Contrôle du banc : H7 et H10 réussis, aucune fausse alerte ; seuls H8 et H9 (fpscanner, gravité basse) tombent sur la carte logicielle SwiftShader d'un serveur sans GPU. |
 | 18/12 | Firefox de Playwright (Juggler) | webdriver vrai même lancé à la main (version modifiée pour l'automatisation), aucun plugin PDF ; journal de la console non lu ; un `page.evaluate` laisse « debugger eval code line 311 > eval » dans la pile, reconnu par les pièges. Firefox charge les 4 ressources avec les bons en-têtes (favicon : `Sec-Fetch-Dest: image`). |
+| 18/12 | MCP Camoucat (modem Free 1, IP 37.167.39.82) | **C3 en échec, seul critère sur 24 mesurés** (passage 20261218-084254-e42403) : 10 défilements par `window.scrollTo` (de 0 à 5292 px par pas de 80 % d'écran, puis 6140, puis retour en haut), sans molette ni touche. Le bot lit lui-même le verdict mis à jour : « Repérable comme robot : 1 critère en échec (C3) ». Correction côté MCP : défiler à la molette (`page.mouse.wheel`, crans d'environ 100 px à intervalles irréguliers) ou au clavier, au lieu de `window.scrollTo` (`engine._scroll_page`, retour en haut `_HAUT_DE_PAGE_JS`, `screenshots.py`). |
+| 18/12 | MCP Camoucat | C1, C2 et C4 réussis : page visible et au premier plan ; son unique trajet de souris (curseur « humain » de Camoufox : 55 positions en 985 ms, courbe, rectitude 0,894, vitesse très variable, jusqu'à 2 positions par image) passe pour humain ; événements authentiques. C5 non mesuré : il ne tape rien. |
+| 18/12 | Chrome du hub et robot Playwright (Chrome, Firefox) | Repérés sur C2 à C5 : curseur téléporté (`mouse.move` d'un seul pas), ligne droite parfaite (`steps=25`, écart < 0,1 px), `window.scrollTo`, `page.click` au centre exact juste après un saut, `page.fill` (insertText sous Chrome, composition sous Firefox), `keyboard.type` (appui de 2 à 4 ms, 4 à 7 ms entre deux touches). |
+| 18/12 | Humain simulé (Xvfb + vrais événements du système, Chrome et Firefox) | Contrôle des fausses alertes : C1 à C5 réussis (trajets courbes à 125 Hz, jusqu'à 4 positions par image, molette, clics de 70 à 130 ms, frappe irrégulière). La capture d'un élément par Playwright fait, elle, défiler la page sans molette : vue en C3. |
 
 Une page de test qui dit si un navigateur passe pour un humain derrière nos
 proxys mobiles, sur deux axes :
