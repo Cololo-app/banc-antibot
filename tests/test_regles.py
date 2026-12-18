@@ -963,7 +963,7 @@ class A12Relais(unittest.TestCase):
                                                               "verdict": "proxy"}}
         pd["tests"]["tls_rtt"] = {"is_proxy": True, "info": {"tcpRtt": 31.0, "tlsMs": 310.0, "ratio": 10.0, "verdict": "proxy"}}
         d = detail(avec_reseau(reseau_ok(proxydetect=pd)), "A12")
-        self.assertIn("ping http/2 en 96 ms pour un aller-retour tcp de 31 ms (rapport 3,10, seuil 1,8)", d)
+        self.assertIn("ping http/2 en 96 ms pour un aller-retour tcp de 31 ms (rapport 3,10, seuil 1,80)", d)
         self.assertIn("poignée de main tls en 310 ms", d)
 
     def test_autre_sortie_pour_un_site_tiers(self):

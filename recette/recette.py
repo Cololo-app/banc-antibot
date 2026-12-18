@@ -300,9 +300,13 @@ def avis_exterieurs(etiquette: str) -> None:
     p = attendre_passage(etiquette)
     criteres = detail(p["id"])
     e1, e2 = criteres["E1"], criteres["E2"]
-    mesures = all(c["statut"] in ("reussi", "echec") for c in (e1, e2))
+    # Les clés marchent si rien ne dit le contraire et qu'au moins un avis est rendu ; Turnstile peut
+    # mettre plus de 9,5 s à juger un Chrome sans fenêtre : ce n'est pas un défaut de configuration.
+    config_ko = any(m in c["detail"] for c in (e1, e2) for m in ("clés absentes", "invalid-input-secret", "impossible",
+                                                                 "Erreur de Turnstile", "invalid-input-secret"))
+    mesures = any(c["statut"] in ("reussi", "echec") for c in (e1, e2))
     quota = "Quota" in e2["detail"]
-    statut = OK if mesures else SURVEILLER if quota else ECHEC
+    statut = ECHEC if config_ko else OK if mesures else SURVEILLER if quota else ECHEC
     noter("avis extérieurs (Turnstile, reCAPTCHA)", statut,
           f"Chrome du hub : E1 {e1['statut']} ({e1['detail'][:90]}) ; E2 {e2['statut']} ({e2['detail'][:90]})")
 

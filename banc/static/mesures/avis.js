@@ -7,7 +7,7 @@
  * La page ne fait qu'obtenir les jetons ; le serveur les fait vérifier par Cloudflare et Google
  * (siteverify) avec les clés secrètes, et ne garde que leur réponse, jamais le jeton.
  */
-const DELAI_TURNSTILE_MS = 8000;
+const DELAI_TURNSTILE_MS = 9500;
 const DELAI_RECAPTCHA_MS = 6000;
 const T0 = performance.now();
 
@@ -56,7 +56,9 @@ function lancerTurnstile(cle, passage, quandJetonTardif) {
         "before-interactive-callback": () => {
           appel("interactif");
           etat.interactif = true;
-          if (!repondu) { repondu = true; etat.fin_ms = ms(); resolve({ ...etat, etat: "attend une interaction" }); }
+          etat.fin_ms = ms();
+          if (!repondu) { repondu = true; resolve({ ...etat, etat: "attend une interaction" }); }
+          else if (quandJetonTardif) quandJetonTardif({ ...etat, etat: "attend une interaction" });     // défi après le délai
         },
         "after-interactive-callback": () => { appel("après interactif"); etat.apres_interactif = true; },
         "timeout-callback": () => { appel("délai du défi"); etat.erreur = "défi interactif non résolu à temps"; finir("délai du défi"); },

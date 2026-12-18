@@ -100,12 +100,12 @@ demarrerComportement(planifierComportement);
 
 // Avis extérieurs (E1, E2) : Turnstile et reCAPTCHA tournent dans le cadre /r/<passage>/avis, qui
 // envoie lui-même leurs jetons au serveur puis prévient la page. La page attend son premier message
-// (10 s au plus) avant le verdict final ; un message plus tardif (défi résolu ensuite) le met à jour.
+// (11 s au plus) avant le verdict final ; un message plus tardif (défi résolu ensuite) le met à jour.
 const AVIS_ACTIFS = document.body.dataset.avis === "1";
 let resoudreAvis = null;
 const promesseAvis = !AVIS_ACTIFS ? Promise.resolve(null) : new Promise((resolve) => {
   resoudreAvis = resolve;
-  setTimeout(() => { if (resoudreAvis) { resoudreAvis(null); resoudreAvis = null; } }, 10000);
+  setTimeout(() => { if (resoudreAvis) { resoudreAvis(null); resoudreAvis = null; } }, 11000);
 });
 window.addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.data.type !== "banc-avis") return;
@@ -165,7 +165,7 @@ async function principal() {
       try { afficherAvis(avis.client, ((avis.verdicts || {}).fiche_ip || {}).avis); } catch (e) { /* idem */ }
       if (avis.verdicts && avis.verdicts.criteres) afficherVerdicts(avis.verdicts);
     } else if (AVIS_ACTIFS) {
-      try { afficherAvis({ turnstile: { erreur: "le cadre des avis n'a pas répondu en 10 s" }, recaptcha: { erreur: "idem" } }, null); } catch (e) { /* idem */ }
+      try { afficherAvis({ turnstile: { erreur: "le cadre des avis n'a pas répondu en 11 s" }, recaptcha: { erreur: "idem" } }, null); } catch (e) { /* idem */ }
     }
     const comportement = resumeComportement();
     v = await envoyer("comportement", comportement);

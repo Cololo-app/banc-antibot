@@ -1263,7 +1263,7 @@ def a12_relais(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
                          f"(rapport {_nombre(ti.get('ratio'), 2)}) : le TCP s'arrête à un relais")
     if h2.get("is_proxy") is True:
         problemes.append(f"PING HTTP/2 en {_ms(hi.get('h2Med'))} ms pour un aller-retour TCP de {_ms(tcp)} ms (rapport "
-                         f"{_nombre(hi.get('ratio'), 2)}, seuil {_nombre(hi.get('threshold'), 1)}) : le TCP s'arrête à un relais")
+                         f"{_nombre(hi.get('ratio'), 2)}, seuil {_nombre(hi.get('threshold'), 2)}) : le TCP s'arrête à un relais")
     ip_tiers = str(pd.get("ip") or "")
     autres = ((p.get("serveur") or {}).get("reseau_ips") or {})
     if ip_tiers and ip_tiers != p["ip"] and adresse_publique(p["ip"]):
@@ -1379,7 +1379,7 @@ def e1_turnstile(p: dict[str, Any], quand: datetime) -> tuple[str, str]:
         if t.get("etat") == "script":
             return NON_MESURE, f"Script de Turnstile bloqué ou injoignable ({str(t.get('erreur'))[:60]})."
         if t.get("etat") == "délai dépassé":
-            return NON_MESURE, "Pas de réponse de Turnstile en 8 s."
+            return NON_MESURE, "Pas de réponse de Turnstile en 9,5 s."
         return NON_MESURE, "Jeton de Turnstile non vérifié."
     if not v.get("ok"):
         return NON_MESURE, f"Vérification de Turnstile impossible ({v.get('erreur')})."

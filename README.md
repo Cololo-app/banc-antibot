@@ -107,10 +107,14 @@ verdicts de l'historique se recalculent avec les règles du jour (`VERSION`).
   témoins (A6, A12).
 - `banc/static/mesures/avis.js` (E1, E2) : Turnstile (`turnstile.render`, apparence
   « interaction-only », action `banc`, cData = identifiant du passage) et reCAPTCHA v3
-  (`api.js?render=…`, action `banc`), lancés au chargement ; la page attend au plus 8 s et 6 s. Les
-  jetons sont vérifiés par `app.verifier_avis` (siteverify de Cloudflare et de Google, avec les clés
-  secrètes de `.env`), puis remplacés par `true` avant d'être rangés. Un défi Turnstile résolu ou
-  refusé après le verdict part à part. Clés : `BANC_TURNSTILE_SITE`, `BANC_TURNSTILE_SECRET`,
+  (`api.js?render=…`, action `banc`), lancés au chargement ; 8 s et 6 s au plus. **Ils tournent
+  dans un cadre de notre domaine** (`/r/<passage>/avis`, `templates/avis.html`, `avis-cadre.js`) et
+  jamais dans la page : leurs éléments (`g-recaptcha-response`, `cf-chl-widget`) font prendre une
+  page pour un mur de captcha, et le MCP Camoucat change alors d'IP (vu le 18/12). Le cadre envoie
+  les jetons au serveur et prévient la page (postMessage) ; la page attend son premier message
+  10 s au plus. Les jetons sont vérifiés par `app.verifier_avis` (siteverify de Cloudflare et de
+  Google, avec les clés secrètes de `.env`), puis remplacés par `true` avant d'être rangés. Un
+  défi Turnstile résolu ou refusé après le verdict part à part. Clés : `BANC_TURNSTILE_SITE`, `BANC_TURNSTILE_SECRET`,
   `BANC_RECAPTCHA_SITE`, `BANC_RECAPTCHA_SECRET` (secrète reCAPTCHA = « clé secrète héritée » de la
   console Google Cloud) ; vides = E1 et E2 non mesurés.
 - Ressources témoins (H10) : `/r/<passage>/style.css` (écrite à la volée), `image.png`,
@@ -143,7 +147,8 @@ La recette passe par le vrai service, l'URL publique et de vrais clients : un cl
 JavaScript, le Chrome du hub sans fenêtre (Playwright, qui agit ensuite comme un robot
 ordinaire), un humain simulé (Chrome avec fenêtre dans Xvfb, mené par de vrais événements du
 système avec xdotool, contre les fausses alertes de C1 à C5) et le MCP Camoucat derrière un
-modem Free. Résultat dans `var/recette/derniere.json`. Tests hors ligne seuls :
+modem Free. Avant d'envoyer le MCP, la recette vérifie que la page rendue ne porte aucune marque
+de mur de captcha (sinon il changerait d'IP) ; s'il y en a, elle ne l'envoie pas. Résultat dans `var/recette/derniere.json`. Tests hors ligne seuls :
 `./.venv/bin/python -m unittest discover -s tests -t .`
 
 ```bash
