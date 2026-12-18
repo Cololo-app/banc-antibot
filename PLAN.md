@@ -3,7 +3,8 @@
 > **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lots 6 à 9 le 18/12 (H7 à
 > H11, C1 à C5, A11, A12, E1, E2 ; clés Turnstile et reCAPTCHA créées par Bastien le 18/12). Lot 10
 > (passage du matin à 6 h, alerte Discord) : minuteur `banc-antibot-matin.timer` installé le 18/12
-> avec l'accord de Bastien, premier passage le 19/12 à 6 h ; webhook Discord à fournir. Le service TCP d'incolumitas s'appelle désormais proxydetect.live (même
+> avec l'accord de Bastien, premier passage le 19/12 à 6 h ; webhook Discord fourni par Bastien le
+> 18/12, message d'essai reçu (HTTP 204). Le service TCP d'incolumitas s'appelle désormais proxydetect.live (même
 > auteur) : son test passif sans clé sert à A11 et A12.
 > Recette du 18/12 (lot 9) : 11 contrôles OK, 1 à surveiller (le MCP), 0 en échec. Depuis la mise en
 > ligne de la molette (MCP, 18/12 09:37), **le MCP Camoucat n'est plus repéré que par A12** : PING
