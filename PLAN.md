@@ -1,12 +1,13 @@
 # Banc anti-bot : plan en lots (validé par Bastien le 17/12/2026)
 
 > **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lots 6 à 9 le 18/12 (H7 à
-> H11, C1 à C5, A11, A12, E1, E2 ; clés Turnstile et reCAPTCHA créées par Bastien le 18/12). Le service TCP d'incolumitas s'appelle désormais proxydetect.live (même
+> H11, C1 à C5, A11, A12, E1, E2 ; clés Turnstile et reCAPTCHA créées par Bastien le 18/12). Lot 10
+> (passage du matin à 6 h, alerte Discord) prêt le 18/12 : minuteur à installer avec l'accord de
+> Bastien, webhook Discord à fournir. Le service TCP d'incolumitas s'appelle désormais proxydetect.live (même
 > auteur) : son test passif sans clé sert à A11 et A12.
-> Recette du 18/12 (lot 9) : 11 contrôles OK, 1 à surveiller (le MCP), 0 en échec. **Le MCP Camoucat est
-> repéré par A12 et C3** : PING HTTP/2 trop lent face au TCP (le relais hub → Pi se voit), et
-> défilement par `window.scrollTo` (correction en cours côté MCP). Turnstile et reCAPTCHA le laissent
-> passer (voir « Constats »).
+> Recette du 18/12 (lot 9) : 11 contrôles OK, 1 à surveiller (le MCP), 0 en échec. Depuis la mise en
+> ligne de la molette (MCP, 18/12 09:37), **le MCP Camoucat n'est plus repéré que par A12** : PING
+> HTTP/2 trop lent face au TCP, le relais hub → Pi se voit (voir « Constats »).
 > Au lot 6, quatre indices de navigateur sans affichage sont passés dans H8, pour ne compter
 > qu'une fois : écran 800×600, fenêtre nulle et notifications incohérentes (avant dans H4),
 > carte graphique logicielle ou virtuelle (avant dans H6).
@@ -40,6 +41,7 @@
 | 18/12 | MCP Camoucat (modem Free 1, IP 37.167.46.232) | **E1 et E2 réussis** (passage 20261218-091822-ee3ebb) : Turnstile validé sans défi en 7,5 s, jeton vérifié par Cloudflare ; reCAPTCHA 0,9. **A12 en échec** : PING HTTP/2 en 83,7 ms pour un aller-retour TCP de 43,2 ms (rapport 1,71, seuil 1,65) : la marge signalée au lot 8 a cédé, proxydetect.live voit le relais (trajet hub → Pi). C3 toujours en échec. |
 | 18/12 | Chrome du hub sans fenêtre | Turnstile exige un défi interactif (E1 en échec), mais reCAPTCHA lui donne 0,9 : **avec une clé neuve, le score reCAPTCHA ne distingue encore rien** (Google apprend sur le trafic du site). E2 à revoir dans quelques jours. |
 | 18/12 | MCP Camoucat, version de développement « molette » (session MCP) | C3 réussi sur 6 des 7 passages. Le seul échec (passage mcp-molette-essai-091120, 2 défilements sur 228) est tombé pendant la première version du lot 9, avec les captchas dans la page : quand un pilote est attaché, Juggler fait tourner les cadres dans le processus de la page, les captchas la figent, et la fin de l'animation d'un cran arrive plus d'1 s après la molette. Depuis que les captchas sont dans le cadre `/r/<passage>/avis` : 3 passages sur 3 réussis. Piste si besoin : allonger la fenêtre d'1 s de C3 quand la page vient d'être bloquée (écart anormal entre deux `requestAnimationFrame`). Un humain n'est pas concerné, son navigateur isole ces cadres. |
+| 18/12 | MCP Camoucat, molette en production (session MCP, 09:37) | **C3 réussi** : 336 défilements, tous causés par la molette (326) ou le clavier (10) (passage 20261218-094235-c1bee3) ; humanisation 17 sur 17. Seul échec restant : **A12** (PING HTTP/2 en 80 à 88 ms pour un aller-retour TCP de 42 ms, rapport 1,67 à 1,83 pour un seuil de 1,65 : le trajet hub → Pi se voit). |
 
 Une page de test qui dit si un navigateur passe pour un humain derrière nos
 proxys mobiles, sur deux axes :

@@ -135,6 +135,21 @@ Le service lit ses fichiers dans `/home/ubuntu/banc-antibot` : une modification 
 tout de suite. On développe donc dans une copie (`git worktree add ../banc-antibot-dev -b lotN`),
 avec une instance d'essai sur un autre port, puis on fusionne et on redémarre le service.
 
+## Passage du matin (lot 10)
+
+Chaque jour à 6 h (heure de Paris), le minuteur `banc-antibot-matin.timer` lance
+`recette/passage_matin.py` : le MCP Camoucat passe sur le banc (étiquette `auto-AAAAMMJJ-HHMM`),
+puis ses critères sont comparés à ceux de la veille (`var/matin/etat.json`). Un message part sur
+Discord (webhook `BANC_DISCORD_WEBHOOK` dans `.env`) au premier passage, quand un critère vert la
+veille est rouge, ou quand le passage échoue ; sinon rien. Journal : `var/matin/journal.jsonl`.
+
+```bash
+bash /home/ubuntu/banc-antibot/deploy/installer-matin.sh                                   # minuteur
+/home/ubuntu/banc-antibot/.venv/bin/python /home/ubuntu/banc-antibot/recette/passage_matin.py --essai   # message d'essai
+systemctl list-timers banc-antibot-matin.timer
+journalctl -u banc-antibot-matin -n 20
+```
+
 ## Installation, publication, recette
 
 ```bash
