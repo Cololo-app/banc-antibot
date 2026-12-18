@@ -3,9 +3,9 @@
 > **Avancement** : lots 1 à 5 en ligne le 17/12 (A1 à A10, H1 à H6), lots 6 à 8 le 18/12 (H7 à
 > H11, C1 à C5, A11, A12). Le service TCP d'incolumitas s'appelle désormais proxydetect.live (même
 > auteur) : son test passif sans clé sert à A11 et A12.
-> Recette du 18/12 (lot 7) : 10 contrôles OK, 1 à surveiller (le MCP), 0 en échec. **Le MCP Camoucat
-> n'est plus repéré que par C3** : il fait défiler la page par `window.scrollTo`, sans molette
-> (24 critères mesurés, 23 réussis ; voir « Constats »).
+> Recette du 18/12 (lot 8) : 10 contrôles OK, 1 à surveiller (le MCP), 0 en échec. **Le MCP Camoucat
+> n'est repéré que par C3** : il fait défiler la page par `window.scrollTo`, sans molette (27
+> critères mesurés, 26 réussis ; correction en cours côté MCP ; voir « Constats »).
 > Au lot 6, quatre indices de navigateur sans affichage sont passés dans H8, pour ne compter
 > qu'une fois : écran 800×600, fenêtre nulle et notifications incohérentes (avant dans H4),
 > carte graphique logicielle ou virtuelle (avant dans H6).
@@ -33,6 +33,8 @@
 | 18/12 | MCP Camoucat | C1, C2 et C4 réussis : page visible et au premier plan ; son unique trajet de souris (curseur « humain » de Camoufox : 55 positions en 985 ms, courbe, rectitude 0,894, vitesse très variable, jusqu'à 2 positions par image) passe pour humain ; événements authentiques. C5 non mesuré : il ne tape rien. |
 | 18/12 | Chrome du hub et robot Playwright (Chrome, Firefox) | Repérés sur C2 à C5 : curseur téléporté (`mouse.move` d'un seul pas), ligne droite parfaite (`steps=25`, écart < 0,1 px), `window.scrollTo`, `page.click` au centre exact juste après un saut, `page.fill` (insertText sous Chrome, composition sous Firefox), `keyboard.type` (appui de 2 à 4 ms, 4 à 7 ms entre deux touches). |
 | 18/12 | Humain simulé (Xvfb + vrais événements du système, Chrome et Firefox) | Contrôle des fausses alertes : C1 à C5 réussis (trajets courbes à 125 Hz, jusqu'à 4 positions par image, molette, clics de 70 à 130 ms, frappe irrégulière). La capture d'un élément par Playwright fait, elle, défiler la page sans molette : vue en C3. |
+| 18/12 | MCP Camoucat (modem Free 1) | **A11, A12 et H11 réussis** (passage 20261218-085517-d7b7e3) : SYN TCP de Windows (score 15,0 contre 4,7 pour Linux ; TTL 113, fenêtre 64240, options `M1460,N,W8,N,N,S`, l'empreinte des modems), probabilité de relais 0,001 ; TLS 1.3, HTTP/2, X25519MLKEM768, cohérent avec Firefox ; avis général de proxydetect.live : 0/100. **À surveiller** : PING HTTP/2 en 80 ms pour un aller-retour TCP de 46 ms, rapport 1,53 pour un seuil de 1,65 (« douteux ») : le trajet hub → Pi ajoute environ 24 ms, et un trajet plus lent ferait passer A12 en échec. |
+| 18/12 | Chrome du hub, Firefox de Playwright, curl | Chrome 142 et Firefox 153 en direct : TLS 1.3, HTTP/3 (QUIC), X25519MLKEM768, Firefox avec SNI chiffré (ECH). curl du hub : X25519 et HTTP/2. Le modèle de relais de Zardaxt donne 0,99 au Chrome direct du hub (Linux) : il n'est pas jugé pour Linux. |
 
 Une page de test qui dit si un navigateur passe pour un humain derrière nos
 proxys mobiles, sur deux axes :
