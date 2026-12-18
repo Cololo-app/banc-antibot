@@ -325,8 +325,7 @@ async def page_test(request: Request) -> Response:
                                                                  "f": passage["serveur"]["ip_info"],
                                                                  "u": navigateur.decoder(passage["user_agent"]),
                                                                  "stun": config.STUN if serveur_stun else "",
-                                                                 "turnstile": config.TURNSTILE_SITE if avis_turnstile() else "",
-                                                                 "recaptcha": config.RECAPTCHA_SITE if avis_recaptcha() else ""})
+                                                                 "avis_actifs": avis_turnstile() or avis_recaptcha()})
     https = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
     reponse.set_cookie(COOKIE, passage["id"], max_age=3600, path="/", secure=https, httponly=True,
                        samesite="lax")
@@ -432,6 +431,21 @@ async def verifier_recaptcha(jeton: str, p: dict[str, Any]) -> dict[str, Any]:
             # Au-delà du quota gratuit, Google laisse passer avec un score fixe et un message de quota.
             "quota": "quota" in json.dumps(d).lower(),
             "autres": {k: str(v)[:160] for k, v in d.items() if k not in connus}}
+
+
+async def cadre_avis(request: Request) -> Response:
+    """Le cadre où tournent Turnstile et reCAPTCHA : ainsi, la page du banc n'a jamais leurs éléments,
+    que les robots guettent comme signe d'un mur de captcha (le MCP Camoucat change alors d'IP)."""
+    ident = request.path_params["id"]
+    if not ID_PASSAGE.match(ident):
+        return PlainTextResponse("Introuvable.", status_code=404)
+    if limiteur.depasse("envoi", ip_client(request), config.LIMITE_ENVOIS_MINUTE):
+        return PlainTextResponse("Trop de demandes depuis cette adresse.", status_code=429)
+    reponse = templates.TemplateResponse(request, "avis.html", {
+        "ident": ident, "turnstile": config.TURNSTILE_SITE if avis_turnstile() else "",
+        "recaptcha": config.RECAPTCHA_SITE if avis_recaptcha() else ""})
+    reponse.headers["Cache-Control"] = "no-store"
+    return reponse
 
 
 async def verifier_avis(p: dict[str, Any], donnees: dict[str, Any]) -> dict[str, Any]:
@@ -569,9 +583,9 @@ ENTETES_SECURITE = [
     (b"content-security-policy",
      b"default-src 'self'; img-src 'self' data:; style-src 'self'; "
      b"script-src 'self' https://challenges.cloudflare.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; "
-     b"frame-src https://challenges.cloudflare.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; "
+     b"frame-src 'self' https://challenges.cloudflare.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; "
      b"connect-src 'self' https://*.ipleak.net https://engine.proxydetect.live; "
-     b"worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+     b"worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-content-type-options", b"nosniff"),
     (b"x-robots-tag", b"noindex, nofollow"),
@@ -624,6 +638,7 @@ class EnTetesSecurite:
 routes = [
     Route("/", page_test),
     Route("/api/passages/{id}/signaux", recevoir_signaux, methods=["POST"]),
+    Route("/r/{id}/avis", cadre_avis),
     Route("/r/{id}/{nom}", ressource_temoin, methods=["GET", "HEAD"]),
     Route("/passages", vers_liste),
     Route("/passages/", liste_passages),

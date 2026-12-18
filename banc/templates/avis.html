@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<title>Avis extérieurs · Banc anti-bot</title>
+<link rel="stylesheet" href="/static/{{ v_statique }}/banc.css">
+<script type="module" src="/static/{{ v_statique }}/avis-cadre.js"></script>
+</head>
+{# Cadre des avis extérieurs (lot 9) : Turnstile et reCAPTCHA tournent ici, pas dans la page du banc,
+   dont le HTML reste sans marque de captcha (un robot qui guette les murs ne s'y trompe pas). #}
+<body class="cadre-avis" data-passage="{{ ident }}" data-turnstile="{{ turnstile }}" data-recaptcha="{{ recaptcha }}">
+<div id="turnstile"></div>
+<p class="etat-avis" id="avis-etat">Turnstile et reCAPTCHA en cours…</p>
+</body>
+</html>

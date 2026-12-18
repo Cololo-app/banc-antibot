@@ -10,7 +10,6 @@ import {
   afficherWebRTC,
 } from "./affichage.js";
 import { mesurerAutomatisation } from "./mesures/automatisation.js";
-import { lancerAvis } from "./mesures/avis.js";
 import { demarrerComportement, resumeComportement, versionComportement } from "./mesures/comportement.js";
 import { mesurerDNS } from "./mesures/dns.js";
 import { mesurerEmpreinte } from "./mesures/empreinte.js";
@@ -99,21 +98,30 @@ async function envoyerComportement() {
 
 demarrerComportement(planifierComportement);
 
-// Avis extérieurs (E1, E2) : jetons de Turnstile et de reCAPTCHA, vérifiés par le serveur. Un
-// jeton déjà envoyé n'est jamais renvoyé (il ne sert qu'une fois) ; un défi Turnstile résolu après
-// le verdict envoie son jeton à part.
-const CLES_AVIS = { turnstile: document.body.dataset.turnstile || "", recaptcha: document.body.dataset.recaptcha || "" };
-let dernierAvis = null;
-
-async function envoyerJetonTardif(turnstile) {
+// Avis extérieurs (E1, E2) : Turnstile et reCAPTCHA tournent dans le cadre /r/<passage>/avis, qui
+// envoie lui-même leurs jetons au serveur puis prévient la page. La page attend son premier message
+// (10 s au plus) avant le verdict final ; un message plus tardif (défi résolu ensuite) le met à jour.
+const AVIS_ACTIFS = document.body.dataset.avis === "1";
+let resoudreAvis = null;
+const promesseAvis = !AVIS_ACTIFS ? Promise.resolve(null) : new Promise((resolve) => {
+  resoudreAvis = resolve;
+  setTimeout(() => { if (resoudreAvis) { resoudreAvis(null); resoudreAvis = null; } }, 10000);
+});
+window.addEventListener("message", (e) => {
+  if (e.origin !== location.origin || !e.data || e.data.type !== "banc-avis") return;
+  if (resoudreAvis) {
+    resoudreAvis(e.data);
+    resoudreAvis = null;
+    return;
+  }
   try {
-    dernierAvis = { turnstile, recaptcha: dernierAvis && dernierAvis.recaptcha ? { ...dernierAvis.recaptcha, jeton: null } : null };
-    const v = await envoyer("avis", dernierAvis);
-    afficherAvis(dernierAvis, (v.fiche_ip || {}).avis);
-    afficherVerdicts(v);
-    if (finAffichee) afficherFinal(v);
-  } catch (e) { /* le passage reste valable sans ce complément */ }
-}
+    afficherAvis(e.data.client, ((e.data.verdicts || {}).fiche_ip || {}).avis);
+    if (e.data.verdicts && e.data.verdicts.criteres) {
+      afficherVerdicts(e.data.verdicts);
+      if (finAffichee) afficherFinal(e.data.verdicts);
+    }
+  } catch (err) { /* l'affichage ne doit rien bloquer */ }
+});
 
 // ---------------------------------------------------------------------------------------
 // Déroulé : un envoi par groupe de mesures, le dernier marqué « fin »
@@ -124,7 +132,6 @@ async function principal() {
     const promesseWebRTC = mesurerWebRTC(ID, document.body.dataset.stun);
     const promesseDNS = mesurerDNS();
     const promesseReseau = mesurerReseau();
-    const promesseAvis = lancerAvis(ID, CLES_AVIS, envoyerJetonTardif);
     const socle = await mesurerSocle();
     afficherMesuresSocle(socle);
     let v = await envoyer("socle", socle);
@@ -154,11 +161,12 @@ async function principal() {
     try { afficherReseau(reseau); } catch (e) { /* idem */ }
     afficherVerdicts(v);
     const avis = await promesseAvis;
-    v = await envoyer("avis", avis);
-    const sansJeton = (x) => (x ? { ...x, jeton: null } : null);       // un jeton ne sert qu'une fois
-    dernierAvis = { turnstile: sansJeton(avis.turnstile), recaptcha: sansJeton(avis.recaptcha) };
-    try { afficherAvis(avis, (v.fiche_ip || {}).avis); } catch (e) { /* idem */ }
-    afficherVerdicts(v);
+    if (avis) {
+      try { afficherAvis(avis.client, ((avis.verdicts || {}).fiche_ip || {}).avis); } catch (e) { /* idem */ }
+      if (avis.verdicts && avis.verdicts.criteres) afficherVerdicts(avis.verdicts);
+    } else if (AVIS_ACTIFS) {
+      try { afficherAvis({ turnstile: { erreur: "le cadre des avis n'a pas répondu en 10 s" }, recaptcha: { erreur: "idem" } }, null); } catch (e) { /* idem */ }
+    }
     const comportement = resumeComportement();
     v = await envoyer("comportement", comportement);
     suivi.versionEnvoyee = comportement.version;

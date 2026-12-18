@@ -50,6 +50,10 @@ LOCAL = "http://127.0.0.1:8023"
 MCP = "http://127.0.0.1:8110/mcp"
 CHROME = "/usr/bin/google-chrome"
 OK, SURVEILLER, ECHEC = "OK", "À SURVEILLER", "ÉCHEC"
+# Ce que le MCP Camoucat prend pour un mur de captcha (challenge.py) : si la page en contient, il
+# change d'IP. La recette ne lui envoie donc jamais une page qui en porte (relevé sur le Chrome du hub).
+MARQUES_DE_MUR = ("g-recaptcha", "cf-chl-widget", "_cf_chl_opt", "challenge-error-text", "captcha-delivery")
+marques_vues: list[str] = []
 
 
 def lire_env() -> dict[str, str]:
@@ -227,6 +231,8 @@ def chrome_du_hub(etiquette: str) -> None:
                 await page.goto(f"{PUBLIC}/?etiquette={etiquette}", timeout=30_000)
                 final = await page.wait_for_selector("#verdict-final", timeout=20_000)
                 texte = await final.inner_text()
+                html = (await page.content()).lower()
+                marques_vues.extend(m for m in MARQUES_DE_MUR if m in html)
                 # Lecture de la page par un script, comme un robot ordinaire : les pièges doivent la voir.
                 await page.evaluate("document.body.innerText.length")
                 # Gestes d'un robot ordinaire après le verdict : C2 à C5 doivent tomber.
@@ -248,12 +254,14 @@ def chrome_du_hub(etiquette: str) -> None:
     h7 = detail(p["id"]).get("H7", {}).get("detail", "")
     sains = {"H1", "A5", "A8", "H3", "H5", "H10", "C1", "A11", "H11"}
     attendus = {"A1", "A6", "A9", "H2", "H7", "H8", "H9", "C2", "C3", "C4", "C5"}
-    attendu = not (sains & set(p["echecs"])) and attendus <= set(p["echecs"]) and "script de Playwright" in h7
+    attendu = (not (sains & set(p["echecs"])) and attendus <= set(p["echecs"]) and "script de Playwright" in h7
+               and not marques_vues)
     noter("Chrome du hub sans fenêtre", OK if attendu else ECHEC,
           ("attendu (A1, A6, A9 : il sort et résout par le hub ; H2 : HeadlessChrome ; H7 : webdriver, CDP et "
            "script Playwright ; H8 : sans affichage ; H9 : BotD et fpscanner ; C2 à C5 : gestes de robot) : "
            if attendu else "INATTENDU : ")
-          + resume(p) + f" · page : « {texte[:90]} »" + ("" if attendu else f" · H7 : {h7[:200]}"))
+          + resume(p) + f" · page : « {texte[:90]} »" + ("" if attendu else f" · H7 : {h7[:200]}")
+          + (f" · MARQUES DE MUR DE CAPTCHA DANS LA PAGE : {', '.join(marques_vues)}" if marques_vues else ""))
 
 
 def _trajet(depart: tuple[float, float], arrivee: tuple[float, float]) -> list[str]:
@@ -416,6 +424,10 @@ class ClientMCP:
 
 @controle("passage réel du MCP Camoucat")
 def passage_mcp(etiquette: str) -> None:
+    if marques_vues:
+        noter("passage réel du MCP Camoucat", ECHEC, "NON LANCÉ : la page porte des marques de mur de captcha "
+              f"({', '.join(marques_vues)}) ; le MCP la prendrait pour un mur et changerait d'IP")
+        return
     client = ClientMCP(MCP)
     reponse = client.appeler("scrape", {"urls": [f"{PUBLIC}/?etiquette={etiquette}"], "do_warmup": False,
                                         "extract": "text", "wait_selector": "#verdict-final"})

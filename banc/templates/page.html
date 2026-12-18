@@ -10,15 +10,13 @@
 <link rel="stylesheet" href="/r/{{ p.id }}/style.css">
 <script type="module" src="/static/{{ v_statique }}/banc.js"></script>
 </head>
-<body data-passage="{{ p.id }}" data-stun="{{ stun }}" data-turnstile="{{ turnstile }}" data-recaptcha="{{ recaptcha }}">
+<body data-passage="{{ p.id }}" data-stun="{{ stun }}" data-avis="{{ '1' if avis_actifs else '' }}">
 <header class="entete">
   <h1><img class="logo" src="/r/{{ p.id }}/image.png" width="32" height="32" alt="">Banc anti-bot</h1>
   <p class="sous-titre">Ce navigateur passe-t-il pour un humain ? Anonymat du réseau et humanisation du navigateur.</p>
 </header>
 <main>
   {% include "_synthese.html" %}
-
-  <div id="turnstile" class="turnstile" aria-live="polite"></div>
 
   <section class="bloc" id="comportement">
     <h2>Comportement</h2>
@@ -145,10 +143,11 @@
   <section class="bloc" id="avis-exterieurs">
     <h2>Avis extérieurs : Turnstile et reCAPTCHA</h2>
     <table class="fiche">
-      <tr><th>Cloudflare Turnstile</th><td id="ext-turnstile">{{ "pas encore de mesure" if turnstile else "non configuré (clés absentes)" }}</td></tr>
-      <tr><th>Google reCAPTCHA v3</th><td id="ext-recaptcha">{{ "pas encore de mesure" if recaptcha else "non configuré (clés absentes)" }}</td></tr>
+      <tr><th>Cloudflare Turnstile</th><td id="ext-turnstile">{{ "pas encore de mesure" if avis_actifs else "non configuré (clés absentes)" }}</td></tr>
+      <tr><th>Google reCAPTCHA v3</th><td id="ext-recaptcha">{{ "pas encore de mesure" if avis_actifs else "non configuré (clés absentes)" }}</td></tr>
     </table>
-    <p class="note">Deux anti-bots du commerce donnent leur avis. Turnstile (Cloudflare, mode « Managed ») ne donne pas de score en gratuit, mais il exige une case à cocher quand il doute : le banc le note. reCAPTCHA v3 (Google) donne un score de 0,1 à 0,9 sans rien montrer. Les jetons sont vérifiés par notre serveur auprès de Cloudflare et de Google, puis oubliés. Cette page est protégée par reCAPTCHA : les <a href="https://policies.google.com/privacy" rel="noopener">règles de confidentialité</a> et les <a href="https://policies.google.com/terms" rel="noopener">conditions d'utilisation</a> de Google s'appliquent.</p>
+    {% if avis_actifs %}<iframe id="cadre-avis" class="cadre-avis" src="/r/{{ p.id }}/avis" title="Avis extérieurs : Turnstile et reCAPTCHA"></iframe>{% endif %}
+    <p class="note">Deux anti-bots du commerce donnent leur avis. Turnstile (Cloudflare, mode « Managed ») ne donne pas de score en gratuit, mais il exige une case à cocher quand il doute : le banc le note. reCAPTCHA v3 (Google) donne un score de 0,1 à 0,9 sans rien montrer. Les deux tournent dans le cadre ci-dessus (s'il demande une case à cocher, elle s'y affiche), et leurs jetons sont vérifiés par notre serveur auprès de Cloudflare et de Google, puis oubliés. Cette page est protégée par reCAPTCHA : les <a href="https://policies.google.com/privacy" rel="noopener">règles de confidentialité</a> et les <a href="https://policies.google.com/terms" rel="noopener">conditions d'utilisation</a> de Google s'appliquent.</p>
   </section>
 
   <section class="bloc" id="connexion">

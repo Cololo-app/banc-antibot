@@ -128,6 +128,9 @@ html, body { overflow-anchor: none; }
 .trajectoire .saut { stroke: var(--rouge); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .trajectoire .clic { fill: none; stroke: var(--vert); stroke-width: 2; vector-effect: non-scaling-stroke; }
 
-/* Avis extérieurs (lot 9) : le widget Turnstile n'apparaît que s'il exige une interaction. */
-.turnstile { max-width: 1120px; margin: 0 auto; }
-.turnstile:not(:empty) { margin-bottom: 16px; }
+/* Avis extérieurs (lot 9) : un cadre de notre domaine ; le widget Turnstile n'y apparaît que s'il
+   exige une interaction, le badge reCAPTCHA en bas à droite. */
+iframe.cadre-avis { display: block; width: 100%; max-width: 480px; height: 110px; margin: 12px 0;
+  border: 1px solid var(--bord); border-radius: 6px; background: var(--carte); }
+body.cadre-avis { margin: 8px 12px; background: var(--carte); font-size: 14px; }
+body.cadre-avis .etat-avis { margin: 4px 0 0; color: var(--discret); }

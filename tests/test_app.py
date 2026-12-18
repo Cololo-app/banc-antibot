@@ -207,9 +207,21 @@ class PageEtMesures(unittest.TestCase):
         self.assertEqual(r.json()["echecs"], ["C3"])
         self.assertEqual(module_app.base.lire(ident)["statut"], "robot")
 
+    def test_cadre_des_avis(self):
+        r, ident = self.ouvrir()
+        self.assertIn(f'src="/r/{ident}/avis"', r.text)
+        for marque in ("g-recaptcha", "cf-chl-widget", "cf-turnstile", "data-turnstile"):
+            self.assertNotIn(marque, r.text)                 # rien qui ressemble à un mur de captcha
+        cadre = self.client.get(f"/r/{ident}/avis", headers=par_cloudflare(IP_FREE))
+        self.assertEqual(cadre.status_code, 200)
+        self.assertIn('data-turnstile="1x00000000000000000000AA"', cadre.text)
+        self.assertIn("avis-cadre.js", cadre.text)
+        self.assertIn("frame-ancestors 'self'", cadre.headers["content-security-policy"])
+        self.assertIn("frame-src 'self'", r.headers["content-security-policy"])
+        self.assertEqual(self.client.get("/r/pas-un-passage/avis").status_code, 404)
+
     def test_jetons_verifies_puis_oublies(self):
         r, ident = self.ouvrir()
-        self.assertIn('data-turnstile="1x00000000000000000000AA"', r.text)
         self.assertIn("https://challenges.cloudflare.com", r.headers["content-security-policy"])
         JETONS_VERIFIES.clear()
         donnees = {"turnstile": {"etat": "jeton", "interactif": False, "jeton": "jeton-t", "debut_ms": 1, "fin_ms": 900},

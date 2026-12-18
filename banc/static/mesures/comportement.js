@@ -367,7 +367,8 @@ export function demarrerComportement(quandCaChange) {
   window.addEventListener("contextmenu", (e) => { if (e.isTrusted) repartir(); }, option);
   window.addEventListener("blur", (e) => { if (e.target === window) repartir(); }, option);
   document.addEventListener("mouseout", (e) => {
-    if (e.isTrusted && !e.relatedTarget) { souris.sorties += 1; repartir(); }
+    // Sortie de la fenêtre, ou entrée dans un cadre (avis extérieurs) : la page ne voit plus le curseur.
+    if (e.isTrusted && (!e.relatedTarget || e.relatedTarget.tagName === "IFRAME")) { souris.sorties += 1; repartir(); }
   }, true);
   document.addEventListener("visibilitychange", () => {
     vue.changements += 1;
