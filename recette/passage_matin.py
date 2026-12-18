@@ -9,6 +9,8 @@ Le MCP passe sur la page du banc (étiquette auto-AAAAMMJJ-HHMM), puis les crit�
 comparés à ceux de la veille (var/matin/etat.json). Une alerte part sur Discord (webhook
 BANC_DISCORD_WEBHOOK dans .env) seulement si un critère vert la veille est rouge aujourd'hui, ou si
 le passage échoue ; le premier passage envoie aussi un message, pour confirmer que tout est branché.
+Le MCP n'est envoyé que s'il travaille sur un modem permis (1 ou 5, BANC_MODEMS_MCP) : jamais sur le
+modem 4, loué à un client, même quand le MCP s'y rabat (sinon : pas de passage, et une alerte).
 Chaque matin laisse une ligne dans var/matin/journal.jsonl.
 """
 
@@ -49,13 +51,20 @@ def envoyer_discord(texte: str) -> str:
         return f"Discord injoignable : {type(e).__name__}"
 
 
-def passer(etiquette: str) -> tuple[dict[str, Any], bool]:
-    """Un passage du MCP sur le banc ; rend le passage et si le bot a lu le verdict."""
+class ModemInterdit(Exception):
+    """Le MCP travaille sur un modem que le banc ne doit pas utiliser : pas de passage."""
+
+
+def passer(etiquette: str) -> tuple[dict[str, Any], bool, Optional[int]]:
+    """Un passage du MCP sur le banc ; rend le passage, si le bot a lu le verdict, et le modem utilisé."""
     client = r.ClientMCP(r.MCP, timeout=150)
+    raison = r.garde_modem(client)
+    if raison:
+        raise ModemInterdit(raison)
     reponse = client.appeler("scrape", {"urls": [f"{r.PUBLIC}/?etiquette={etiquette}"], "do_warmup": False,
                                         "extract": "text", "wait_selector": "#verdict-final"})
     lu = "Verdict final" in json.dumps(reponse, ensure_ascii=False)
-    return r.attendre_passage(etiquette, delai=60), lu
+    return r.attendre_passage(etiquette, delai=60), lu, r.modem_de_la_reponse(reponse)
 
 
 def lire_etat() -> Optional[dict[str, Any]]:
@@ -86,23 +95,30 @@ def principal(essai: bool) -> int:
         return 1
     etiquette = f"auto-{quand:%Y%m%d-%H%M}"
     veille = lire_etat()
-    passage, lu, erreur = None, False, None
+    passage, lu, modem, erreur, non_lance = None, False, None, None, None
     for tentative in (1, 2):                    # le MCP peut être occupé : un second essai 2 min après
         try:
-            passage, lu = passer(etiquette if tentative == 1 else f"{etiquette}-2")
+            passage, lu, modem = passer(etiquette if tentative == 1 else f"{etiquette}-2")
+            break
+        except ModemInterdit as e:
+            non_lance = f"Passage non lancé : {e}."
             break
         except Exception as e:  # noqa: BLE001
             erreur = f"{type(e).__name__}: {str(e)[:200]}"
             print(f"essai {tentative} : {erreur}", flush=True)
             if tentative == 1:
                 time.sleep(120)
-    if passage is None or passage["ip"].startswith("51.68.") or not lu:
-        raison = (f"Le MCP n'a pas pu passer ({erreur})." if passage is None else
+    hors_permis = modem is not None and modem not in r.MODEMS_PERMIS
+    if passage is None or passage["ip"].startswith("51.68.") or not lu or hors_permis:
+        raison = (non_lance if non_lance else
+                  f"Le MCP n'a pas pu passer ({erreur})." if passage is None else
+                  f"Le MCP a basculé sur le modem {modem} pendant le passage, que le banc ne doit pas utiliser."
+                  if hors_permis else
                   "Le MCP n'est pas passé par le modem." if passage["ip"].startswith("51.68.") else
                   "Le MCP n'a pas lu le verdict dans la page.")
         envoi = envoyer_discord(matin.message_echec(texte_quand, raison, passage and passage["id"]))
         noter({"quand": quand.isoformat(timespec="seconds"), "ok": False, "raison": raison, "alerte": envoi,
-               "passage": passage and passage["id"]})
+               "passage": passage and passage["id"], "modem": modem})
         print(f"échec : {raison} ; {envoi}")
         return 1
     criteres = r.detail(passage["id"])
@@ -113,6 +129,7 @@ def principal(essai: bool) -> int:
         envoi = envoyer_discord(matin.message(jour, ecarts, criteres, veille))
     (DOSSIER / "etat.json").write_text(json.dumps(jour, ensure_ascii=False, indent=1))
     noter({"quand": quand.isoformat(timespec="seconds"), "ok": True, "passage": passage["id"], "ip": passage["ip"],
+           "modem": modem,
            "statut": passage["statut"], "echecs": passage["echecs"], "ecarts": ecarts, "alerte": envoi})
     print(f"{passage['id']} · {passage['ip']} · {passage['statut']} · échecs {passage['echecs'] or 'aucun'} · "
           f"au rouge : {ecarts['rouges'] + ecarts['nouveaux'] or 'aucun'} · {envoi}")

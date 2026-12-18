@@ -143,6 +143,12 @@ puis ses critères sont comparés à ceux de la veille (`var/matin/etat.json`). 
 Discord (webhook `BANC_DISCORD_WEBHOOK` dans `.env`) au premier passage, quand un critère vert la
 veille est rouge, ou quand le passage échoue ; sinon rien. Journal : `var/matin/journal.jsonl`.
 
+**Garde du modem** (recette comme passage du matin) : avant d'envoyer le MCP, le banc lit sur quel
+modem il travaille (outil `status`, qui ne touche pas au navigateur), et ne l'envoie que sur un
+modem permis : 1 ou 5 (`BANC_MODEMS_MCP` dans `.env`). Jamais sur le 4, loué à un client, ni sur le
+3 (Orange), même quand le MCP s'y rabat : pas de passage, et une alerte. Après le passage, le modem
+indiqué dans la réponse du MCP est vérifié aussi (il peut basculer pendant l'appel).
+
 ```bash
 bash /home/ubuntu/banc-antibot/deploy/installer-matin.sh                                   # minuteur
 /home/ubuntu/banc-antibot/.venv/bin/python /home/ubuntu/banc-antibot/recette/passage_matin.py --essai   # message d'essai

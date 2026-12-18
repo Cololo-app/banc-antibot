@@ -70,6 +70,10 @@ def lire_env() -> dict[str, str]:
 ENV = lire_env()
 AUTH = ("bastien", ENV.get("BANC_MOT_DE_PASSE", ""))
 DELAI_JS = float(ENV.get("BANC_DELAI_JS", "30"))
+# Modems par lesquels le banc peut envoyer le MCP : 1 et 5, les modems Free des scrapers (brief de
+# Master Proxy, 17/12). Jamais le 4 (loué à un client) ni le 3 (Orange), même quand le MCP s'y croit
+# autorisé : le 18/12, le modem 1 tombé, il a basculé sur le 4, qu'il ne voyait pas loué.
+MODEMS_PERMIS = frozenset(int(x) for x in ENV.get("BANC_MODEMS_MCP", "1,5").split(",") if x.strip().isdigit())
 resultats: list[dict[str, str]] = []
 
 
@@ -426,6 +430,41 @@ class ClientMCP:
         return message["result"].get("structuredContent")
 
 
+def modem_de_la_reponse(reponse: Any) -> Optional[int]:
+    """Le modem par lequel le MCP a récupéré la page (champ « modem » de sa réponse)."""
+    if isinstance(reponse, dict):
+        modem = reponse.get("modem")
+        if isinstance(modem, int) and not isinstance(modem, bool):
+            return modem
+        valeurs: Any = reponse.values()
+    elif isinstance(reponse, list):
+        valeurs = reponse
+    else:
+        return None
+    for valeur in valeurs:
+        modem = modem_de_la_reponse(valeur)
+        if modem is not None:
+            return modem
+    return None
+
+
+def garde_modem(client: Any) -> Optional[str]:
+    """Pourquoi ne pas envoyer le MCP maintenant (None : il travaille sur un modem permis). Son outil
+    status ne touche pas au navigateur et répond même pendant un appel."""
+    try:
+        etat = client.appeler("status", {})
+    except Exception as e:  # noqa: BLE001
+        return f"état du MCP illisible ({type(e).__name__}) : on ne sait pas sur quel modem il travaille"
+    proxies = (etat.get("proxies") if isinstance(etat, dict) else None) or {}
+    modem = proxies.get("current_modem") if isinstance(proxies, dict) else None
+    if not isinstance(modem, int) or isinstance(modem, bool):
+        return "le MCP ne dit pas sur quel modem il travaille (outil status)"
+    if modem not in MODEMS_PERMIS:
+        permis = " ou ".join(str(m) for m in sorted(MODEMS_PERMIS)) or "aucun"
+        return f"le MCP travaille sur le modem {modem}, que le banc ne doit pas utiliser (permis : {permis})"
+    return None
+
+
 @controle("passage réel du MCP Camoucat")
 def passage_mcp(etiquette: str) -> None:
     if marques_vues:
@@ -433,8 +472,13 @@ def passage_mcp(etiquette: str) -> None:
               f"({', '.join(marques_vues)}) ; le MCP la prendrait pour un mur et changerait d'IP")
         return
     client = ClientMCP(MCP)
+    raison = garde_modem(client)
+    if raison:
+        noter("passage réel du MCP Camoucat", SURVEILLER, f"NON LANCÉ : {raison}")
+        return
     reponse = client.appeler("scrape", {"urls": [f"{PUBLIC}/?etiquette={etiquette}"], "do_warmup": False,
                                         "extract": "text", "wait_selector": "#verdict-final"})
+    modem = modem_de_la_reponse(reponse)
     texte = json.dumps(reponse, ensure_ascii=False)
     lu = next((morceau.split("\\n")[0] for morceau in texte.split("Verdict final : ")[1:]), None)
     p = attendre_passage(etiquette)
@@ -442,10 +486,13 @@ def passage_mcp(etiquette: str) -> None:
     r = httpx.get(f"{PUBLIC}/passages/{p['id']}.json", auth=AUTH, timeout=20).json()
     sources = ((r.get("serveur") or {}).get("reseau_webrtc") or {}).get("sources") or []
     udp = ", ".join(f"{s['ip']}{' en direct, même machine' if s.get('machine_du_banc') else ''}" for s in sources) or "rien"
-    lu_txt = f" · UDP vu par notre STUN : {udp}" + (f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot")
+    lu_txt = f" · modem {modem if modem is not None else '?'} · UDP vu par notre STUN : {udp}" + (f" · le bot a lu « Verdict final : {lu[:80]} »" if lu else " · verdict absent du texte lu par le bot")
     if "E1" in criteres and "E2" in criteres:
         lu_txt += f" · Turnstile : {criteres['E1']['statut']} · reCAPTCHA : {criteres['E2']['detail'][:70]}"
-    if p["ip"].startswith("51.68.") or not lu:
+    if modem is not None and modem not in MODEMS_PERMIS:
+        noter("passage réel du MCP Camoucat", ECHEC, f"INATTENDU : le MCP a basculé sur le modem {modem} pendant "
+              "le passage, que le banc ne doit pas utiliser : " + resume(p) + lu_txt)
+    elif p["ip"].startswith("51.68.") or not lu:
         noter("passage réel du MCP Camoucat", ECHEC, "INATTENDU (pas par le modem, ou verdict non lu) : "
               + resume(p) + lu_txt)
     elif p["statut"] == "humain":
